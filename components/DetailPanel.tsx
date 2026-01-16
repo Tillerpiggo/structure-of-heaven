@@ -27,7 +27,8 @@ function DraggablePaletteItem({ pattern, patterns }: DraggablePaletteItemProps) 
 
   const style = {
     transform: CSS.Translate.toString(transform),
-    opacity: isDragging ? 0.5 : 1,
+    opacity: isDragging ? 0.3 : 1,
+    transition: 'opacity 150ms ease',
   };
 
   return (
@@ -41,7 +42,7 @@ function DraggablePaletteItem({ pattern, patterns }: DraggablePaletteItemProps) 
       <PatternBlock
         pattern={pattern}
         patterns={patterns}
-        showLabel={true}
+        showLabel={false}
         size="small"
       />
     </div>

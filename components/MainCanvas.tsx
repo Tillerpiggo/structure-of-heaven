@@ -187,7 +187,7 @@ function SortableItem({
         patterns={patterns}
         currentBeat={currentBeat}
         patternStartBeat={patternStartBeat}
-        showLabel={true}
+        showLabel={false}
         size="medium"
       />
     </div>

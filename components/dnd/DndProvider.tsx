@@ -95,15 +95,28 @@ export function DndProvider({ children }: DndProviderProps) {
     const dropData = over.data.current as {
       type: string;
       sequenceId?: string;
+      patternId?: string;
+      sourceSequenceId?: string;
+      sourceIndex?: number;
       index?: number;
       accepts?: string[];
     };
 
-    if (!dragData || !dropData) return;
+    if (!dragData) return;
 
-    // Handle palette to container drop
-    if (dragData.type === 'palette-item' && dropData.type === 'container') {
-      addToSequence(dropData.sequenceId!, dragData.patternId, dropData.index);
+    // Check if we're dropping on a sortable sequence item (has sourceSequenceId and sourceIndex)
+    const isDropOnSortableItem = dropData?.type === 'sequence-item' &&
+      dropData.sourceSequenceId !== undefined &&
+      dropData.sourceIndex !== undefined;
+
+    // Handle palette to container/item drop
+    if (dragData.type === 'palette-item') {
+      if (dropData?.type === 'container') {
+        addToSequence(dropData.sequenceId!, dragData.patternId, dropData.index);
+      } else if (isDropOnSortableItem) {
+        // Dropping on a sortable item - insert at that position
+        addToSequence(dropData.sourceSequenceId!, dragData.patternId, dropData.sourceIndex);
+      }
       return;
     }
 
@@ -112,23 +125,32 @@ export function DndProvider({ children }: DndProviderProps) {
       const sourceSequenceId = dragData.sourceSequenceId;
       const sourceIndex = dragData.sourceIndex;
 
-      if (dropData.type === 'container') {
-        const targetSequenceId = dropData.sequenceId!;
-        const targetIndex = dropData.index ?? 0;
+      // Determine target sequence and index
+      let targetSequenceId: string;
+      let targetIndex: number;
 
-        if (sourceSequenceId === targetSequenceId) {
-          // Reordering within same sequence
-          // Adjust target index if moving forward
+      if (isDropOnSortableItem) {
+        // Dropping on a sortable item
+        targetSequenceId = dropData.sourceSequenceId!;
+        targetIndex = dropData.sourceIndex!;
+      } else if (dropData?.type === 'container') {
+        // Dropping on container (empty area) - add at end
+        targetSequenceId = dropData.sequenceId!;
+        targetIndex = dropData.index ?? 0;
+      } else {
+        return;
+      }
+
+      if (sourceSequenceId === targetSequenceId) {
+        // Reordering within same sequence
+        if (sourceIndex !== targetIndex && sourceIndex !== targetIndex - 1) {
           const adjustedIndex = sourceIndex < targetIndex ? targetIndex - 1 : targetIndex;
-          if (sourceIndex !== adjustedIndex) {
-            reorderSequence(sourceSequenceId, sourceIndex, adjustedIndex);
-          }
-        } else {
-          // Moving between containers
-          // First remove from source, then add to target
-          removeFromSequence(sourceSequenceId, sourceIndex);
-          addToSequence(targetSequenceId, dragData.patternId, targetIndex);
+          reorderSequence(sourceSequenceId, sourceIndex, adjustedIndex);
         }
+      } else {
+        // Moving between containers
+        removeFromSequence(sourceSequenceId, sourceIndex);
+        addToSequence(targetSequenceId, dragData.patternId, targetIndex);
       }
     }
   }, [addToSequence, removeFromSequence, reorderSequence]);
@@ -157,14 +179,14 @@ export function DndProvider({ children }: DndProviderProps) {
         {children}
 
         {/* Drag overlay - shows preview of dragged item */}
-        <DragOverlay dropAnimation={null}>
+        <DragOverlay dropAnimation={{ duration: 200, easing: 'ease' }}>
           {activePattern && (
-            <div className="opacity-90 shadow-xl">
+            <div className="shadow-2xl scale-105 pointer-events-none" style={{ opacity: 0.9 }}>
               <PatternBlock
                 pattern={activePattern}
                 patterns={patterns}
                 showLabel={false}
-                size="medium"
+                size={activeData?.type === 'palette-item' ? 'small' : 'medium'}
               />
             </div>
           )}

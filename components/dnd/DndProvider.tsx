@@ -104,17 +104,23 @@ export function DndProvider({ children }: DndProviderProps) {
 
     if (!dragData) return;
 
-    // Check if we're dropping on a sortable sequence item (has sourceSequenceId and sourceIndex)
+    // Check drop target type
     const isDropOnSortableItem = dropData?.type === 'sequence-item' &&
       dropData.sourceSequenceId !== undefined &&
       dropData.sourceIndex !== undefined;
+    const isDropOnEndZone = dropData?.type === 'end-zone' &&
+      dropData.sequenceId !== undefined &&
+      dropData.index !== undefined;
+    const isDropOnContainer = dropData?.type === 'container' &&
+      dropData.sequenceId !== undefined;
 
-    // Handle palette to container/item drop
+    // Handle palette item drops
     if (dragData.type === 'palette-item') {
-      if (dropData?.type === 'container') {
+      if (isDropOnEndZone) {
+        addToSequence(dropData.sequenceId!, dragData.patternId, dropData.index);
+      } else if (isDropOnContainer) {
         addToSequence(dropData.sequenceId!, dragData.patternId, dropData.index);
       } else if (isDropOnSortableItem) {
-        // Dropping on a sortable item - insert at that position
         addToSequence(dropData.sourceSequenceId!, dragData.patternId, dropData.sourceIndex);
       }
       return;
@@ -129,12 +135,13 @@ export function DndProvider({ children }: DndProviderProps) {
       let targetSequenceId: string;
       let targetIndex: number;
 
-      if (isDropOnSortableItem) {
-        // Dropping on a sortable item
+      if (isDropOnEndZone) {
+        targetSequenceId = dropData.sequenceId!;
+        targetIndex = dropData.index!;
+      } else if (isDropOnSortableItem) {
         targetSequenceId = dropData.sourceSequenceId!;
         targetIndex = dropData.sourceIndex!;
-      } else if (dropData?.type === 'container') {
-        // Dropping on container (empty area) - add at end
+      } else if (isDropOnContainer) {
         targetSequenceId = dropData.sequenceId!;
         targetIndex = dropData.index ?? 0;
       } else {
@@ -143,9 +150,8 @@ export function DndProvider({ children }: DndProviderProps) {
 
       if (sourceSequenceId === targetSequenceId) {
         // Reordering within same sequence
-        if (sourceIndex !== targetIndex && sourceIndex !== targetIndex - 1) {
-          const adjustedIndex = sourceIndex < targetIndex ? targetIndex - 1 : targetIndex;
-          reorderSequence(sourceSequenceId, sourceIndex, adjustedIndex);
+        if (sourceIndex !== targetIndex) {
+          reorderSequence(sourceSequenceId, sourceIndex, targetIndex);
         }
       } else {
         // Moving between containers
@@ -179,9 +185,9 @@ export function DndProvider({ children }: DndProviderProps) {
         {children}
 
         {/* Drag overlay - shows preview of dragged item */}
-        <DragOverlay dropAnimation={{ duration: 200, easing: 'ease' }}>
+        <DragOverlay dropAnimation={null}>
           {activePattern && (
-            <div className="shadow-2xl scale-105 pointer-events-none" style={{ opacity: 0.9 }}>
+            <div className="shadow-2xl scale-105 pointer-events-none w-fit" style={{ opacity: 0.85 }}>
               <PatternBlock
                 pattern={activePattern}
                 patterns={patterns}

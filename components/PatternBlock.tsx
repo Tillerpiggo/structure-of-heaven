@@ -15,8 +15,10 @@ interface BeatSquareProps {
 }
 
 function BeatSquare({ type, length, isHighlighted, size }: BeatSquareProps) {
-  const baseSize = size === 'small' ? 14 : 20;
-  const width = length * (size === 'small' ? 14 : PIXELS_PER_BEAT - 4);
+  // Make squares: same unit size for width and height
+  const unitSize = size === 'small' ? 16 : 28;
+  const width = length * unitSize;
+  const height = unitSize;
 
   const baseColors = type === 'beat'
     ? 'bg-orange-500 border-orange-400'
@@ -30,9 +32,9 @@ function BeatSquare({ type, length, isHighlighted, size }: BeatSquareProps) {
     <div
       className={`rounded-sm border transition-all duration-75 ${baseColors} ${highlightStyle}`}
       style={{
-        width: Math.max(width, baseSize),
-        height: baseSize,
-        minWidth: baseSize,
+        width: Math.max(width, unitSize),
+        height,
+        minWidth: unitSize,
       }}
     />
   );
@@ -63,8 +65,6 @@ export function PatternBlock({
     [pattern, patterns]
   );
 
-  const gap = size === 'small' ? 1 : 2;
-
   // Calculate which atom is currently playing
   const getHighlightedIndex = (): number => {
     if (currentBeat === undefined) return -1;
@@ -94,12 +94,25 @@ export function PatternBlock({
     return 'border-emerald-500/50';
   };
 
+  // Calculate dimensions to make containers square for consistent look
+  const unitSize = size === 'small' ? 16 : 28;
+  const padding = 6; // p-1.5 = 6px
+  const gap = size === 'small' ? 1 : 2;
+
+  // Width: beats * unitSize + gaps + padding
+  const contentWidth = atoms.length * unitSize + (atoms.length - 1) * gap;
+  const containerWidth = contentWidth + padding * 2;
+
+  // Height: single row of squares + padding (makes it square for 1-beat patterns)
+  const containerHeight = unitSize + padding * 2;
+
   return (
     <div
-      className={`flex flex-col rounded-md bg-zinc-800/50 border ${getBorderColor()} p-1.5 ${className}`}
+      className={`flex flex-col justify-center rounded-md bg-zinc-800/50 border ${getBorderColor()} ${className}`}
       style={{
-        width: size === 'small' ? 'auto' : pattern.length * PIXELS_PER_BEAT,
-        minWidth: size === 'small' ? 'auto' : 50,
+        width: containerWidth,
+        height: containerHeight,
+        padding,
       }}
     >
       {/* Beat/Rest visualization - PRIMARY */}

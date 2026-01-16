@@ -111,6 +111,46 @@ function ItemContextMenu({ x, y, onDelete, onClose }: ItemContextMenuProps) {
   );
 }
 
+// End zone for dropping items at the end of a sequence
+interface EndZoneProps {
+  sequenceId: string;
+  index: number;
+}
+
+function EndZone({ sequenceId, index }: EndZoneProps) {
+  const { activeId, activeData } = useDndState();
+  const patterns = usePatternStore((state) => state.patterns);
+  const { setNodeRef, isOver } = useDroppable({
+    id: `endzone-${sequenceId}`,
+    data: {
+      type: 'end-zone',
+      sequenceId,
+      index,
+    },
+  });
+
+  // Only show when dragging
+  if (!activeId || !activeData) return null;
+
+  // Get the pattern being dragged
+  const activePattern = patterns[activeData.patternId];
+  if (!activePattern) return null;
+
+  return (
+    <div
+      ref={setNodeRef}
+      className={`flex-shrink-0 transition-opacity ${isOver ? 'opacity-60' : 'opacity-30'}`}
+    >
+      <PatternBlock
+        pattern={activePattern}
+        patterns={patterns}
+        showLabel={false}
+        size="medium"
+      />
+    </div>
+  );
+}
+
 // Sortable item within a container
 interface SortableItemProps {
   id: string;
@@ -136,6 +176,9 @@ function SortableItem({
   const patterns = usePatternStore((state) => state.patterns);
   const pattern = patterns[id];
 
+  // Use | as separator to avoid conflicts with hyphens in IDs
+  const sortableId = `${sequenceId}|${index}`;
+
   const dragData: SequenceItemDragData = {
     type: 'sequence-item',
     patternId: id,
@@ -151,14 +194,16 @@ function SortableItem({
     transition,
     isDragging,
   } = useSortable({
-    id: `${sequenceId}-${index}-${id}`,
+    id: sortableId,
     data: dragData,
   });
 
   const style = {
     transform: CSS.Transform.toString(transform),
     transition,
-    opacity: isDragging ? 0.4 : 1,
+    // Hide completely while dragging to prevent snap-back visual glitch
+    opacity: isDragging ? 0 : 1,
+    pointerEvents: isDragging ? 'none' as const : 'auto' as const,
   };
 
   if (!pattern) return null;
@@ -208,12 +253,13 @@ function Container({ sequence, isFirst }: ContainerProps) {
   const removeFromSequence = usePatternStore((state) => state.removeFromSequence);
   const deletePattern = usePatternStore((state) => state.deletePattern);
   const getDependents = usePatternStore((state) => state.getDependents);
+  const selectPattern = usePatternStore((state) => state.selectPattern);
 
   const [isRenaming, setIsRenaming] = useState(false);
   const [selectedItemIndex, setSelectedItemIndex] = useState<number | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; index: number } | null>(null);
 
-  const { activeId, overId } = useDndState();
+  const { activeId } = useDndState();
 
   // Set up as droppable
   const { setNodeRef: setDropRef, isOver } = useDroppable({
@@ -275,8 +321,8 @@ function Container({ sequence, isFirst }: ContainerProps) {
   const isPlaying = transport.isPlaying && selection.selectedPatternId === sequence.id;
   const currentBeat = isPlaying ? transport.currentBeat % sequence.length : undefined;
 
-  // Build sortable items list
-  const sortableItems = sequence.children.map((id, index) => `${sequence.id}-${index}-${id}`);
+  // Build sortable items list - use | separator for reliable parsing
+  const sortableItems = sequence.children.map((_, index) => `${sequence.id}|${index}`);
 
   // Calculate beat offsets for each child
   const childBeatOffsets = useMemo(() => {
@@ -290,20 +336,49 @@ function Container({ sequence, isFirst }: ContainerProps) {
     return offsets;
   }, [sequence.children, patterns]);
 
+  // Handle native drag for arrangement timeline
+  const handleNativeDragStart = (e: React.DragEvent) => {
+    e.dataTransfer.setData('patternId', sequence.id);
+    e.dataTransfer.effectAllowed = 'copy';
+  };
+
+  const isSelected = selection.selectedPatternId === sequence.id;
+
   return (
-    <div className={`bg-zinc-900 rounded-lg border border-zinc-700 ${!isFirst ? 'mt-4' : ''}`}>
-      {/* Name bar */}
-      <div className="flex items-center justify-between px-4 py-2 border-b border-zinc-700 bg-zinc-800/50 rounded-t-lg">
-        <button
-          onClick={() => setIsRenaming(true)}
-          className="text-white font-medium hover:text-emerald-400 transition-colors text-left"
-        >
-          {sequence.name}
-        </button>
+    <div
+      className={`bg-zinc-900 rounded-lg border transition-colors ${!isFirst ? 'mt-4' : ''} ${
+        isSelected ? 'border-emerald-500 ring-1 ring-emerald-500/50' : 'border-zinc-700'
+      }`}
+      draggable
+      onDragStart={handleNativeDragStart}
+    >
+      {/* Name bar - click to select for playback */}
+      <div
+        className={`flex items-center justify-between px-4 py-2 border-b rounded-t-lg cursor-pointer transition-colors ${
+          isSelected ? 'border-emerald-500/50 bg-emerald-900/30' : 'border-zinc-700 bg-zinc-800/50 hover:bg-zinc-800'
+        }`}
+        onClick={() => selectPattern(sequence.id)}
+      >
+        <div className="flex items-center gap-2">
+          <span className="text-white font-medium">{sequence.name}</span>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsRenaming(true);
+            }}
+            className="text-zinc-500 hover:text-zinc-300 text-xs"
+            title="Rename"
+          >
+            ✎
+          </button>
+        </div>
         <div className="flex items-center gap-3">
           <span className="text-xs text-zinc-500">{sequence.length} beats</span>
           <button
-            onClick={handleDeleteContainer}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleDeleteContainer();
+            }}
             className="text-zinc-500 hover:text-red-400 transition-colors text-sm"
             title="Delete container"
           >
@@ -346,6 +421,8 @@ function Container({ sequence, isFirst }: ContainerProps) {
                   patternStartBeat={childBeatOffsets[index]}
                 />
               ))}
+              {/* End zone for dropping at end of list */}
+              <EndZone sequenceId={sequence.id} index={sequence.children.length} />
             </div>
           </SortableContext>
         )}

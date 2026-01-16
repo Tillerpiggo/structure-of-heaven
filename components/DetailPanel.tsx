@@ -37,7 +37,7 @@ function DraggablePaletteItem({ pattern, patterns }: DraggablePaletteItemProps) 
       style={style}
       {...listeners}
       {...attributes}
-      className="cursor-grab active:cursor-grabbing"
+      className="cursor-grab active:cursor-grabbing w-fit"
     >
       <PatternBlock
         pattern={pattern}

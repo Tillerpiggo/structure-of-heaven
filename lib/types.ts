@@ -1,17 +1,9 @@
 // Core types for Pattern Music
 
-export type OperatorType = 'add' | 'compose' | 'subtract';
-
-export type AtomType = 'hit' | 'note' | 'rest' | 'operator';
+export type AtomType = 'beat' | 'rest';
 
 // Atom-specific data types
-export interface HitData {
-  velocity: number; // 0-1
-  duration: number; // in beats
-}
-
-export interface NoteData {
-  pitch: number; // MIDI note number (0-127)
+export interface BeatData {
   velocity: number; // 0-1
   duration: number; // in beats
 }
@@ -20,11 +12,7 @@ export interface RestData {
   duration: number; // in beats
 }
 
-export interface OperatorData {
-  operatorType: OperatorType;
-}
-
-export type AtomData = HitData | NoteData | RestData | OperatorData;
+export type AtomData = BeatData | RestData;
 
 // Base pattern interface
 export interface BasePattern {
@@ -77,9 +65,8 @@ export interface ArrangementItem {
 // Compiled event - the result of flattening a pattern for playback
 export interface CompiledEvent {
   time: number; // absolute time in beats
-  type: 'hit' | 'note';
+  type: 'beat';
   data: {
-    pitch?: number;
     velocity: number;
     duration: number;
   };
@@ -113,18 +100,10 @@ export function isCompoundPattern(pattern: Pattern): pattern is CompoundPattern 
   return pattern.type === 'compound';
 }
 
-export function isHitData(data: AtomData): data is HitData {
-  return 'velocity' in data && 'duration' in data && !('pitch' in data) && !('operatorType' in data);
-}
-
-export function isNoteData(data: AtomData): data is NoteData {
-  return 'pitch' in data;
+export function isBeatData(data: AtomData): data is BeatData {
+  return 'velocity' in data && 'duration' in data;
 }
 
 export function isRestData(data: AtomData): data is RestData {
-  return 'duration' in data && !('velocity' in data) && !('operatorType' in data);
-}
-
-export function isOperatorData(data: AtomData): data is OperatorData {
-  return 'operatorType' in data;
+  return 'duration' in data && !('velocity' in data);
 }

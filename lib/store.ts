@@ -3,54 +3,50 @@ import { v4 as uuidv4 } from 'uuid';
 import {
   Pattern,
   AtomPattern,
-  CompoundPattern,
   SequencePattern,
   Level,
   ArrangementItem,
   TransportState,
   SelectionState,
   CompiledEvent,
-  OperatorType,
   AtomType,
   isCompoundPattern,
   isSequencePattern,
   isAtomPattern,
-  isOperatorData,
-  isNoteData,
-  isHitData,
+  isBeatData,
 } from './types';
 
-// Default operator IDs (Level 0)
-export const OPERATOR_ADD_ID = 'op-add';
-export const OPERATOR_COMPOSE_ID = 'op-compose';
-export const OPERATOR_SUBTRACT_ID = 'op-subtract';
+// Default primitive IDs (Level 0)
+export const PRIMITIVE_BEAT_ID = 'primitive-beat';
+export const PRIMITIVE_REST_ID = 'primitive-rest';
 
-// Create default operator atoms
-function createOperatorAtom(id: string, name: string, operatorType: OperatorType): AtomPattern {
+// Create default primitive atoms
+function createPrimitiveAtom(id: string, name: string, atomType: AtomType, duration: number): AtomPattern {
   return {
     id,
     name,
     level: 0,
     type: 'atom',
-    atomType: 'operator',
-    atomData: { operatorType },
-    length: 0, // Operators don't have length
+    atomType,
+    atomData: atomType === 'beat'
+      ? { velocity: 1, duration }
+      : { duration },
+    length: duration,
     position: 0,
   };
 }
 
-// Default operators at Level 0
-const defaultOperators: AtomPattern[] = [
-  createOperatorAtom(OPERATOR_ADD_ID, 'Add', 'add'),
-  createOperatorAtom(OPERATOR_COMPOSE_ID, 'Compose', 'compose'),
-  createOperatorAtom(OPERATOR_SUBTRACT_ID, 'Subtract', 'subtract'),
+// Default primitives at Level 0
+const defaultPrimitives: AtomPattern[] = [
+  createPrimitiveAtom(PRIMITIVE_BEAT_ID, 'Beat', 'beat', 1),
+  createPrimitiveAtom(PRIMITIVE_REST_ID, 'Rest', 'rest', 1),
 ];
 
 // Default Level 0
-const operatorLevel: Level = {
+const primitivesLevel: Level = {
   id: 'level-0',
   number: 0,
-  name: 'Operators',
+  name: 'Primitives',
   isEditable: false,
 };
 
@@ -81,16 +77,9 @@ interface PatternStore {
     levelNumber: number,
     atomType: AtomType,
     name: string,
-    data: Partial<{ pitch: number; velocity: number; duration: number; position: number }>
+    data: Partial<{ velocity: number; duration: number; position: number }>
   ) => string;
   createSequencePattern: (levelNumber: number, name: string) => string;
-  createCompoundPattern: (
-    levelNumber: number,
-    name: string,
-    inputAId: string,
-    inputBId: string,
-    operatorId: string
-  ) => string;
   updatePattern: (patternId: string, updates: Partial<Pattern>) => void;
   deletePattern: (patternId: string) => void;
   selectPattern: (patternId: string | null) => void;
@@ -117,7 +106,7 @@ interface PatternStore {
   // Computed
   getPatternsForLevel: (levelNumber: number) => Pattern[];
   getAvailablePatternsForLevel: (levelNumber: number) => Pattern[];
-  getOperators: () => AtomPattern[];
+  getPrimitives: () => AtomPattern[];
   compilePattern: (patternId: string) => CompiledEvent[];
   compileArrangement: () => CompiledEvent[];
   getDependents: (patternId: string) => string[];
@@ -129,8 +118,8 @@ interface PatternStore {
 
 export const usePatternStore = create<PatternStore>((set, get) => ({
   // Initial state
-  patterns: Object.fromEntries(defaultOperators.map(op => [op.id, op])),
-  levels: [operatorLevel],
+  patterns: Object.fromEntries(defaultPrimitives.map(p => [p.id, p])),
+  levels: [primitivesLevel],
   arrangement: [],
 
   transport: {
@@ -159,8 +148,21 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
       name: `Level ${newLevelNumber}`,
       isEditable: true,
     };
+
+    // Create a default container (sequence pattern) for this level
+    const containerId = uuidv4();
+    const defaultContainer: SequencePattern = {
+      id: containerId,
+      name: 'Pattern 1',
+      level: newLevelNumber,
+      type: 'sequence',
+      children: [],
+      length: 0,
+    };
+
     set({
       levels: [...levels, newLevel],
+      patterns: { ...get().patterns, [containerId]: defaultContainer },
       selection: { ...get().selection, selectedLevelId: newLevel.id }
     });
   },
@@ -178,35 +180,12 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
   // Pattern actions
   createAtomPattern: (levelNumber, atomType, name, data) => {
     const id = uuidv4();
-    let atomData;
-    let length = 1;
-    let position = data.position ?? 0;
+    const duration = data.duration ?? 1;
+    const position = data.position ?? 0;
 
-    switch (atomType) {
-      case 'hit':
-        atomData = {
-          velocity: data.velocity ?? 1,
-          duration: data.duration ?? 0.1,
-        };
-        length = data.duration ?? 1;
-        break;
-      case 'note':
-        atomData = {
-          pitch: data.pitch ?? 60, // Middle C
-          velocity: data.velocity ?? 1,
-          duration: data.duration ?? 1,
-        };
-        length = data.duration ?? 1;
-        break;
-      case 'rest':
-        atomData = {
-          duration: data.duration ?? 1,
-        };
-        length = data.duration ?? 1;
-        break;
-      default:
-        throw new Error(`Cannot create atom of type: ${atomType}`);
-    }
+    const atomData = atomType === 'beat'
+      ? { velocity: data.velocity ?? 1, duration }
+      : { duration };
 
     const pattern: AtomPattern = {
       id,
@@ -215,7 +194,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
       type: 'atom',
       atomType,
       atomData,
-      length,
+      length: duration,
       position,
     };
 
@@ -244,63 +223,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     return id;
   },
 
-  createCompoundPattern: (levelNumber, name, inputAId, inputBId, operatorId) => {
-    const { patterns } = get();
-    const inputA = patterns[inputAId];
-    const inputB = patterns[inputBId];
-    const operator = patterns[operatorId];
-
-    if (!inputA || !inputB || !operator) {
-      throw new Error('Invalid input or operator reference');
-    }
-
-    if (inputA.level >= levelNumber || inputB.level >= levelNumber) {
-      throw new Error('Inputs must be from lower levels');
-    }
-
-    if (!isAtomPattern(operator) || operator.atomType !== 'operator') {
-      throw new Error('Operator must be an operator atom');
-    }
-
-    // Calculate length based on operator type
-    let length: number;
-    const opData = operator.atomData;
-    if (isOperatorData(opData)) {
-      switch (opData.operatorType) {
-        case 'compose':
-          length = inputA.length + inputB.length;
-          break;
-        case 'add':
-        case 'subtract':
-        default:
-          length = Math.max(inputA.length, inputB.length);
-          break;
-      }
-    } else {
-      length = Math.max(inputA.length, inputB.length);
-    }
-
-    const id = uuidv4();
-    const pattern: CompoundPattern = {
-      id,
-      name,
-      level: levelNumber,
-      type: 'compound',
-      inputA: inputAId,
-      inputB: inputBId,
-      operator: operatorId,
-      length,
-    };
-
-    set({
-      patterns: { ...get().patterns, [id]: pattern },
-    });
-
-    // Rebuild dependency graph and invalidate cache
-    get().rebuildDependencyGraph();
-
-    return id;
-  },
+  // Note: createCompoundPattern removed - simplified model uses only sequences
 
   updatePattern: (patternId, updates) => {
     const pattern = get().patterns[patternId];
@@ -524,14 +447,12 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
   },
 
   getAvailablePatternsForLevel: (levelNumber) => {
-    return Object.values(get().patterns).filter(p =>
-      p.level < levelNumber && !(isAtomPattern(p) && p.atomType === 'operator')
-    );
+    return Object.values(get().patterns).filter(p => p.level < levelNumber);
   },
 
-  getOperators: () => {
+  getPrimitives: () => {
     return Object.values(get().patterns).filter(
-      (p): p is AtomPattern => isAtomPattern(p) && p.atomType === 'operator'
+      (p): p is AtomPattern => isAtomPattern(p) && p.level === 0
     );
   },
 
@@ -549,22 +470,12 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     let events: CompiledEvent[] = [];
 
     if (isAtomPattern(pattern)) {
-      // Compile atom
-      if (pattern.atomType === 'hit' && isHitData(pattern.atomData)) {
+      // Compile atom - only beats produce events, rests are silent
+      if (pattern.atomType === 'beat' && isBeatData(pattern.atomData)) {
         events = [{
           time: pattern.position * pattern.length,
-          type: 'hit',
+          type: 'beat',
           data: {
-            velocity: pattern.atomData.velocity,
-            duration: pattern.atomData.duration,
-          },
-        }];
-      } else if (pattern.atomType === 'note' && isNoteData(pattern.atomData)) {
-        events = [{
-          time: pattern.position * pattern.length,
-          type: 'note',
-          data: {
-            pitch: pattern.atomData.pitch,
             velocity: pattern.atomData.velocity,
             duration: pattern.atomData.duration,
           },
@@ -588,53 +499,8 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
         }
         offset += child.length;
       }
-    } else if (isCompoundPattern(pattern)) {
-      // Compile compound (legacy)
-      const eventsA = get().compilePattern(pattern.inputA);
-      const eventsB = get().compilePattern(pattern.inputB);
-      const operator = patterns[pattern.operator];
-
-      if (operator && isAtomPattern(operator) && isOperatorData(operator.atomData)) {
-        const opType = operator.atomData.operatorType;
-        const inputA = patterns[pattern.inputA];
-        const inputB = patterns[pattern.inputB];
-
-        if (!inputA || !inputB) return [];
-
-        switch (opType) {
-          case 'add':
-            // Combine events, looping shorter pattern
-            const maxLen = pattern.length;
-            const scaledA = eventsA.map(e => ({
-              ...e,
-              time: (e.time / inputA.length) * maxLen,
-            }));
-            const scaledB = eventsB.map(e => ({
-              ...e,
-              time: (e.time / inputB.length) * maxLen,
-            }));
-            events = [...scaledA, ...scaledB];
-            break;
-
-          case 'compose':
-            // Concatenate B after A
-            const offsetB = inputA.length;
-            events = [
-              ...eventsA,
-              ...eventsB.map(e => ({ ...e, time: e.time + offsetB })),
-            ];
-            break;
-
-          case 'subtract':
-            // Events in A that don't coincide with B (within tolerance)
-            const tolerance = 0.01;
-            events = eventsA.filter(eA =>
-              !eventsB.some(eB => Math.abs(eA.time - eB.time) < tolerance)
-            );
-            break;
-        }
-      }
     }
+    // Note: CompoundPattern compilation removed - simplified model uses only sequences
 
     // Sort events by time
     events.sort((a, b) => a.time - b.time);

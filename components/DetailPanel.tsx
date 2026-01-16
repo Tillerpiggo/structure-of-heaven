@@ -1,6 +1,6 @@
 'use client';
 
-import { usePatternStore } from '@/lib/store';
+import { usePatternStore, PRIMITIVE_BEAT_ID, PRIMITIVE_REST_ID } from '@/lib/store';
 import { isAtomPattern, isSequencePattern, Pattern } from '@/lib/types';
 import { DragEvent, useMemo } from 'react';
 
@@ -13,16 +13,9 @@ function PaletteItem({ pattern }: { pattern: Pattern }) {
 
   const getColor = () => {
     if (isAtomPattern(pattern)) {
-      switch (pattern.atomType) {
-        case 'hit':
-          return 'bg-orange-500/30 border-orange-500 hover:bg-orange-500/40';
-        case 'note':
-          return 'bg-blue-500/30 border-blue-500 hover:bg-blue-500/40';
-        case 'rest':
-          return 'bg-zinc-500/30 border-zinc-500 hover:bg-zinc-500/40';
-        case 'operator':
-          return 'bg-purple-500/30 border-purple-500';
-      }
+      return pattern.atomType === 'beat'
+        ? 'bg-orange-500/30 border-orange-500 hover:bg-orange-500/40'
+        : 'bg-zinc-500/30 border-zinc-500 hover:bg-zinc-500/40';
     }
     if (isSequencePattern(pattern)) {
       return 'bg-emerald-500/30 border-emerald-500 hover:bg-emerald-500/40';
@@ -32,28 +25,28 @@ function PaletteItem({ pattern }: { pattern: Pattern }) {
 
   const getIcon = () => {
     if (isAtomPattern(pattern)) {
-      switch (pattern.atomType) {
-        case 'hit':
-          return (
-            <svg className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
-              <rect x="6" y="6" width="12" height="12" rx="2" />
-            </svg>
-          );
-        case 'note':
-          return (
-            <svg className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z" />
-            </svg>
-          );
-        case 'rest':
-          return (
-            <svg className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
-              <circle cx="12" cy="12" r="6" fill="none" stroke="currentColor" strokeWidth="2" />
-            </svg>
-          );
+      if (pattern.atomType === 'beat') {
+        return (
+          <svg className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
+            <rect x="6" y="6" width="12" height="12" rx="2" />
+          </svg>
+        );
       }
+      // Rest
+      return (
+        <svg className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
+          <circle cx="12" cy="12" r="6" fill="none" stroke="currentColor" strokeWidth="2" />
+        </svg>
+      );
     }
-    return null;
+    // Sequence pattern
+    return (
+      <svg className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
+        <rect x="3" y="8" width="4" height="8" rx="1" />
+        <rect x="10" y="8" width="4" height="8" rx="1" />
+        <rect x="17" y="8" width="4" height="8" rx="1" />
+      </svg>
+    );
   };
 
   return (
@@ -71,21 +64,12 @@ function PaletteItem({ pattern }: { pattern: Pattern }) {
   );
 }
 
-// Level section in the palette
-function LevelSection({ levelNumber, patterns }: { levelNumber: number; patterns: Pattern[] }) {
-  if (patterns.length === 0) return null;
-
+// Section header in the palette
+function SectionHeader({ title }: { title: string }) {
   return (
-    <div className="mb-4">
-      <div className="flex items-center gap-2 mb-2">
-        <span className="text-xs font-medium text-zinc-400">Level {levelNumber}</span>
-        <div className="flex-1 h-px bg-zinc-700" />
-      </div>
-      <div className="grid grid-cols-2 gap-1.5">
-        {patterns.map((pattern) => (
-          <PaletteItem key={pattern.id} pattern={pattern} />
-        ))}
-      </div>
+    <div className="flex items-center gap-2 mb-2 mt-4 first:mt-0">
+      <span className="text-xs font-medium text-zinc-400">{title}</span>
+      <div className="flex-1 h-px bg-zinc-700" />
     </div>
   );
 }
@@ -96,31 +80,35 @@ export function DetailPanel() {
   const levels = usePatternStore((state) => state.levels);
 
   const selectedLevel = levels.find((l) => l.id === selection.selectedLevelId);
-  const selectedPattern = selection.selectedPatternId
-    ? patterns[selection.selectedPatternId]
-    : null;
 
-  // Get patterns from lower levels, grouped by level (highest first)
-  const lowerLevelPatterns = useMemo(() => {
-    if (!selectedLevel) return [];
+  // Get patterns from lower levels, grouped by level (highest first), then primitives at bottom
+  const groupedPatterns = useMemo(() => {
+    if (!selectedLevel || selectedLevel.number === 0) return { levels: [], primitives: [] };
 
-    const result: { levelNumber: number; patterns: Pattern[] }[] = [];
+    const levelGroups: { levelNumber: number; levelName: string; patterns: Pattern[] }[] = [];
 
-    // Go from (selectedLevel - 1) down to 1 (skip 0 which is operators)
+    // Go from (selectedLevel - 1) down to 1 (user-created levels)
     for (let level = selectedLevel.number - 1; level >= 1; level--) {
+      const levelInfo = levels.find(l => l.number === level);
       const patternsAtLevel = Object.values(patterns).filter(
-        (p) => p.level === level && !(isAtomPattern(p) && p.atomType === 'operator')
+        (p) => p.level === level && isSequencePattern(p)
       );
       if (patternsAtLevel.length > 0) {
-        result.push({ levelNumber: level, patterns: patternsAtLevel });
+        levelGroups.push({
+          levelNumber: level,
+          levelName: levelInfo?.name || `Level ${level}`,
+          patterns: patternsAtLevel
+        });
       }
     }
 
-    return result;
-  }, [selectedLevel, patterns]);
+    // Primitives (Level 0) - always available
+    const primitives = Object.values(patterns).filter(
+      (p) => p.level === 0 && isAtomPattern(p)
+    );
 
-  // If viewing level 1, show instructions
-  const isAtomLevel = selectedLevel?.number === 1;
+    return { levels: levelGroups, primitives };
+  }, [selectedLevel, patterns, levels]);
 
   // If no level selected or viewing level 0
   if (!selectedLevel || selectedLevel.number === 0) {
@@ -136,77 +124,58 @@ export function DetailPanel() {
     );
   }
 
-  // If viewing level 1 (atoms), no palette needed
-  if (isAtomLevel) {
-    return (
-      <div className="w-64 bg-zinc-900 border-l border-zinc-700 p-4">
-        <h3 className="text-sm font-medium text-zinc-300 mb-3">Building Blocks</h3>
-        <div className="text-xs text-zinc-500 space-y-3">
-          <div className="flex items-start gap-2">
-            <div className="w-4 h-4 rounded bg-orange-500/30 border border-orange-500 flex-shrink-0 mt-0.5" />
-            <div>
-              <p className="text-zinc-400 font-medium">Hit</p>
-              <p>A drum/percussion strike</p>
-            </div>
-          </div>
-          <div className="flex items-start gap-2">
-            <div className="w-4 h-4 rounded bg-blue-500/30 border border-blue-500 flex-shrink-0 mt-0.5" />
-            <div>
-              <p className="text-zinc-400 font-medium">Note</p>
-              <p>A melodic note with pitch</p>
-            </div>
-          </div>
-          <div className="flex items-start gap-2">
-            <div className="w-4 h-4 rounded bg-zinc-500/30 border border-zinc-500 flex-shrink-0 mt-0.5" />
-            <div>
-              <p className="text-zinc-400 font-medium">Rest</p>
-              <p>A silence of specified duration</p>
-            </div>
-          </div>
-        </div>
-        <div className="mt-6 pt-4 border-t border-zinc-700">
-          <p className="text-xs text-zinc-500">
-            Create atoms here, then go to Level 2 to compose them into sequences.
-          </p>
-        </div>
-      </div>
-    );
-  }
+  const hasPatterns = groupedPatterns.levels.length > 0 || groupedPatterns.primitives.length > 0;
 
-  // Level 2+: Show palette of lower level patterns
   return (
     <div className="w-64 bg-zinc-900 border-l border-zinc-700 flex flex-col">
       <div className="p-4 border-b border-zinc-700">
         <h3 className="text-sm font-medium text-zinc-300">Pattern Palette</h3>
         <p className="text-xs text-zinc-500 mt-1">
-          Drag patterns into your sequence
+          Drag patterns into containers
         </p>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4">
-        {lowerLevelPatterns.length === 0 ? (
+        {!hasPatterns ? (
           <div className="text-center text-zinc-500 text-xs py-8">
             <p className="mb-2">No patterns available</p>
-            <p>Create patterns at lower levels first</p>
+            <p>Primitives will appear here</p>
           </div>
         ) : (
-          lowerLevelPatterns.map(({ levelNumber, patterns: levelPatterns }) => (
-            <LevelSection key={levelNumber} levelNumber={levelNumber} patterns={levelPatterns} />
-          ))
+          <>
+            {/* User-created patterns from lower levels (descending order) */}
+            {groupedPatterns.levels.map(({ levelNumber, levelName, patterns: levelPatterns }) => (
+              <div key={levelNumber}>
+                <SectionHeader title={levelName} />
+                <div className="grid grid-cols-1 gap-1.5">
+                  {levelPatterns.map((pattern) => (
+                    <PaletteItem key={pattern.id} pattern={pattern} />
+                  ))}
+                </div>
+              </div>
+            ))}
+
+            {/* Primitives section at bottom */}
+            {groupedPatterns.primitives.length > 0 && (
+              <div>
+                <SectionHeader title="Primitives" />
+                <div className="grid grid-cols-2 gap-1.5">
+                  {groupedPatterns.primitives.map((pattern) => (
+                    <PaletteItem key={pattern.id} pattern={pattern} />
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
 
-      {/* Current selection info */}
-      {selectedPattern && isSequencePattern(selectedPattern) && (
-        <div className="p-4 border-t border-zinc-700 bg-zinc-800/50">
-          <p className="text-xs text-zinc-400">
-            Editing: <span className="text-white">{selectedPattern.name}</span>
-          </p>
-          <p className="text-xs text-zinc-500 mt-1">
-            {selectedPattern.children.length} items, {selectedPattern.length} beats
-          </p>
-        </div>
-      )}
+      {/* Help text at bottom */}
+      <div className="p-4 border-t border-zinc-700 bg-zinc-800/30">
+        <p className="text-xs text-zinc-500">
+          Drag patterns from here into the containers on the left to build sequences.
+        </p>
+      </div>
     </div>
   );
 }

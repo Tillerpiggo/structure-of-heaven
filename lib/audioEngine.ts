@@ -92,20 +92,7 @@ class AudioEngine {
       // Convert beat position to Tone.js time format
       const timeInBars = `0:0:${event.time * 4}`; // Assuming 4 subdivisions per beat
 
-      if (event.type === 'note' && event.data.pitch !== undefined) {
-        const eventId = transport.schedule((time) => {
-          if (this.synth) {
-            const frequency = Tone.Frequency(event.data.pitch!, 'midi').toFrequency();
-            this.synth.triggerAttackRelease(
-              frequency,
-              event.data.duration,
-              time,
-              event.data.velocity
-            );
-          }
-        }, timeInBars);
-        this.scheduledEvents.push(eventId);
-      } else if (event.type === 'hit') {
+      if (event.type === 'beat') {
         const eventId = transport.schedule((time) => {
           if (this.drumSynth) {
             this.drumSynth.triggerAttackRelease('C2', event.data.duration, time, event.data.velocity);
@@ -200,15 +187,7 @@ class AudioEngine {
       for (const event of events) {
         const timeInSeconds = (event.time / bpm) * 60;
 
-        if (event.type === 'note' && event.data.pitch !== undefined) {
-          const frequency = Tone.Frequency(event.data.pitch, 'midi').toFrequency();
-          offlineSynth.triggerAttackRelease(
-            frequency,
-            event.data.duration,
-            timeInSeconds,
-            event.data.velocity
-          );
-        } else if (event.type === 'hit') {
+        if (event.type === 'beat') {
           offlineDrum.triggerAttackRelease('C2', event.data.duration, timeInSeconds, event.data.velocity);
         }
       }

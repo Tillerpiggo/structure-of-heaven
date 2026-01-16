@@ -55,7 +55,7 @@ export function LevelsSidebar() {
                   }`}
                 />
                 <span className="text-sm">
-                  {level.isEditable ? level.name : `${level.name} (Presets)`}
+                  {level.name}
                 </span>
               </div>
 
@@ -74,8 +74,8 @@ export function LevelsSidebar() {
 
       {/* Info */}
       <div className="p-3 border-t border-zinc-700 text-xs text-zinc-500">
-        <p>Level 0: Built-in operators</p>
-        <p className="mt-1">Higher levels can use patterns from lower levels</p>
+        <p>Level 0: Primitives (Beat, Rest)</p>
+        <p className="mt-1">Each level can use patterns from all lower levels</p>
       </div>
     </div>
   );

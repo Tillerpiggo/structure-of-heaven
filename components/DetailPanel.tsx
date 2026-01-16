@@ -1,65 +1,49 @@
 'use client';
 
-import { usePatternStore, PRIMITIVE_BEAT_ID, PRIMITIVE_REST_ID } from '@/lib/store';
+import { usePatternStore } from '@/lib/store';
 import { isAtomPattern, isSequencePattern, Pattern } from '@/lib/types';
-import { DragEvent, useMemo } from 'react';
+import { useMemo } from 'react';
+import { useDraggable } from '@dnd-kit/core';
+import { CSS } from '@dnd-kit/utilities';
+import { PatternBlock } from './PatternBlock';
+import { PaletteDragData } from './dnd';
 
-// Small draggable pattern item for the palette
-function PaletteItem({ pattern }: { pattern: Pattern }) {
-  const handleDragStart = (e: DragEvent) => {
-    e.dataTransfer.setData('patternId', pattern.id);
-    e.dataTransfer.effectAllowed = 'copy';
+// Draggable palette item
+interface DraggablePaletteItemProps {
+  pattern: Pattern;
+  patterns: Record<string, Pattern>;
+}
+
+function DraggablePaletteItem({ pattern, patterns }: DraggablePaletteItemProps) {
+  const dragData: PaletteDragData = {
+    type: 'palette-item',
+    patternId: pattern.id,
   };
 
-  const getColor = () => {
-    if (isAtomPattern(pattern)) {
-      return pattern.atomType === 'beat'
-        ? 'bg-orange-500/30 border-orange-500 hover:bg-orange-500/40'
-        : 'bg-zinc-500/30 border-zinc-500 hover:bg-zinc-500/40';
-    }
-    if (isSequencePattern(pattern)) {
-      return 'bg-emerald-500/30 border-emerald-500 hover:bg-emerald-500/40';
-    }
-    return 'bg-violet-500/30 border-violet-500 hover:bg-violet-500/40';
-  };
+  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
+    id: `palette-${pattern.id}`,
+    data: dragData,
+  });
 
-  const getIcon = () => {
-    if (isAtomPattern(pattern)) {
-      if (pattern.atomType === 'beat') {
-        return (
-          <svg className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
-            <rect x="6" y="6" width="12" height="12" rx="2" />
-          </svg>
-        );
-      }
-      // Rest
-      return (
-        <svg className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
-          <circle cx="12" cy="12" r="6" fill="none" stroke="currentColor" strokeWidth="2" />
-        </svg>
-      );
-    }
-    // Sequence pattern
-    return (
-      <svg className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
-        <rect x="3" y="8" width="4" height="8" rx="1" />
-        <rect x="10" y="8" width="4" height="8" rx="1" />
-        <rect x="17" y="8" width="4" height="8" rx="1" />
-      </svg>
-    );
+  const style = {
+    transform: CSS.Translate.toString(transform),
+    opacity: isDragging ? 0.5 : 1,
   };
 
   return (
     <div
-      draggable
-      onDragStart={handleDragStart}
-      className={`px-2 py-1.5 rounded border cursor-grab active:cursor-grabbing transition-colors ${getColor()}`}
+      ref={setNodeRef}
+      style={style}
+      {...listeners}
+      {...attributes}
+      className="cursor-grab active:cursor-grabbing"
     >
-      <div className="flex items-center gap-1.5">
-        <span className="text-white/70">{getIcon()}</span>
-        <span className="text-xs text-white font-medium truncate">{pattern.name}</span>
-      </div>
-      <div className="text-[10px] text-white/50 mt-0.5">{pattern.length}b</div>
+      <PatternBlock
+        pattern={pattern}
+        patterns={patterns}
+        showLabel={true}
+        size="small"
+      />
     </div>
   );
 }
@@ -147,9 +131,13 @@ export function DetailPanel() {
             {groupedPatterns.levels.map(({ levelNumber, levelName, patterns: levelPatterns }) => (
               <div key={levelNumber}>
                 <SectionHeader title={levelName} />
-                <div className="grid grid-cols-1 gap-1.5">
+                <div className="flex flex-col gap-2">
                   {levelPatterns.map((pattern) => (
-                    <PaletteItem key={pattern.id} pattern={pattern} />
+                    <DraggablePaletteItem
+                      key={pattern.id}
+                      pattern={pattern}
+                      patterns={patterns}
+                    />
                   ))}
                 </div>
               </div>
@@ -159,9 +147,13 @@ export function DetailPanel() {
             {groupedPatterns.primitives.length > 0 && (
               <div>
                 <SectionHeader title="Primitives" />
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="flex flex-col gap-2">
                   {groupedPatterns.primitives.map((pattern) => (
-                    <PaletteItem key={pattern.id} pattern={pattern} />
+                    <DraggablePaletteItem
+                      key={pattern.id}
+                      pattern={pattern}
+                      patterns={patterns}
+                    />
                   ))}
                 </div>
               </div>
@@ -173,7 +165,7 @@ export function DetailPanel() {
       {/* Help text at bottom */}
       <div className="p-4 border-t border-zinc-700 bg-zinc-800/30">
         <p className="text-xs text-zinc-500">
-          Drag patterns from here into the containers on the left to build sequences.
+          Drag patterns into the containers on the left to build sequences.
         </p>
       </div>
     </div>

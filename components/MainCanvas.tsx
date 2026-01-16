@@ -1,8 +1,17 @@
 'use client';
 
 import { usePatternStore } from '@/lib/store';
-import { Pattern, isAtomPattern, isSequencePattern, SequencePattern } from '@/lib/types';
-import { useState, useCallback, DragEvent, useMemo, useRef, useEffect, KeyboardEvent } from 'react';
+import { isSequencePattern, SequencePattern } from '@/lib/types';
+import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
+import {
+  SortableContext,
+  horizontalListSortingStrategy,
+  useSortable,
+} from '@dnd-kit/sortable';
+import { useDroppable } from '@dnd-kit/core';
+import { CSS } from '@dnd-kit/utilities';
+import { PatternBlock } from './PatternBlock';
+import { SequenceItemDragData, useDndState } from './dnd';
 
 // Pixels per beat for rendering
 const PIXELS_PER_BEAT = 60;
@@ -102,30 +111,64 @@ function ItemContextMenu({ x, y, onDelete, onClose }: ItemContextMenuProps) {
   );
 }
 
-// Single pattern item within a container's sequence
-interface SequenceItemProps {
-  pattern: Pattern;
+// Sortable item within a container
+interface SortableItemProps {
+  id: string;
+  sequenceId: string;
   index: number;
   isSelected: boolean;
   onSelect: () => void;
-  onDragStart: (e: DragEvent, index: number) => void;
   onContextMenu: (e: React.MouseEvent) => void;
+  currentBeat?: number;
+  patternStartBeat: number;
 }
 
-function SequenceItem({ pattern, index, isSelected, onSelect, onDragStart, onContextMenu }: SequenceItemProps) {
-  const getColor = () => {
-    if (isAtomPattern(pattern)) {
-      return pattern.atomType === 'beat'
-        ? 'bg-orange-500 border-orange-400'
-        : 'bg-zinc-600 border-zinc-500';
-    }
-    return 'bg-emerald-500 border-emerald-400';
+function SortableItem({
+  id,
+  sequenceId,
+  index,
+  isSelected,
+  onSelect,
+  onContextMenu,
+  currentBeat,
+  patternStartBeat,
+}: SortableItemProps) {
+  const patterns = usePatternStore((state) => state.patterns);
+  const pattern = patterns[id];
+
+  const dragData: SequenceItemDragData = {
+    type: 'sequence-item',
+    patternId: id,
+    sourceSequenceId: sequenceId,
+    sourceIndex: index,
   };
+
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({
+    id: `${sequenceId}-${index}-${id}`,
+    data: dragData,
+  });
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.4 : 1,
+  };
+
+  if (!pattern) return null;
 
   return (
     <div
-      draggable
-      onDragStart={(e) => onDragStart(e, index)}
+      ref={setNodeRef}
+      style={style}
+      {...attributes}
+      {...listeners}
       onClick={(e) => {
         e.stopPropagation();
         onSelect();
@@ -135,16 +178,18 @@ function SequenceItem({ pattern, index, isSelected, onSelect, onDragStart, onCon
         e.stopPropagation();
         onContextMenu(e);
       }}
-      className={`flex flex-col justify-center px-3 py-2 rounded border-2 cursor-grab active:cursor-grabbing transition-all ${getColor()} ${
-        isSelected ? 'ring-2 ring-white ring-offset-1 ring-offset-zinc-900' : ''
+      className={`cursor-grab active:cursor-grabbing flex-shrink-0 ${
+        isSelected ? 'ring-2 ring-white ring-offset-2 ring-offset-zinc-900 rounded-md' : ''
       }`}
-      style={{
-        width: Math.max(pattern.length * PIXELS_PER_BEAT, 50),
-        minWidth: 50,
-      }}
     >
-      <span className="text-white text-xs font-medium truncate">{pattern.name}</span>
-      <span className="text-white/60 text-[10px]">{pattern.length}b</span>
+      <PatternBlock
+        pattern={pattern}
+        patterns={patterns}
+        currentBeat={currentBeat}
+        patternStartBeat={patternStartBeat}
+        showLabel={true}
+        size="medium"
+      />
     </div>
   );
 }
@@ -157,18 +202,28 @@ interface ContainerProps {
 
 function Container({ sequence, isFirst }: ContainerProps) {
   const patterns = usePatternStore((state) => state.patterns);
+  const transport = usePatternStore((state) => state.transport);
+  const selection = usePatternStore((state) => state.selection);
   const updatePattern = usePatternStore((state) => state.updatePattern);
-  const addToSequence = usePatternStore((state) => state.addToSequence);
   const removeFromSequence = usePatternStore((state) => state.removeFromSequence);
-  const reorderSequence = usePatternStore((state) => state.reorderSequence);
   const deletePattern = usePatternStore((state) => state.deletePattern);
   const getDependents = usePatternStore((state) => state.getDependents);
 
   const [isRenaming, setIsRenaming] = useState(false);
   const [selectedItemIndex, setSelectedItemIndex] = useState<number | null>(null);
-  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; index: number } | null>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
+
+  const { activeId, overId } = useDndState();
+
+  // Set up as droppable
+  const { setNodeRef: setDropRef, isOver } = useDroppable({
+    id: `container-${sequence.id}`,
+    data: {
+      type: 'container',
+      sequenceId: sequence.id,
+      index: sequence.children.length, // Default drop at end
+    },
+  });
 
   // Handle keyboard events for delete
   useEffect(() => {
@@ -183,84 +238,6 @@ function Container({ sequence, isFirst }: ContainerProps) {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [selectedItemIndex, sequence.id, removeFromSequence]);
-
-  // Calculate which index to insert at based on mouse position
-  const calculateDropIndex = (e: DragEvent): number => {
-    if (!containerRef.current || sequence.children.length === 0) return 0;
-
-    const containerRect = containerRef.current.getBoundingClientRect();
-    const mouseX = e.clientX - containerRect.left + containerRef.current.scrollLeft - 16; // 16 = padding
-
-    // Find position among children
-    let accumulatedWidth = 0;
-    for (let i = 0; i < sequence.children.length; i++) {
-      const child = patterns[sequence.children[i]];
-      if (!child) continue;
-
-      const childWidth = Math.max(child.length * PIXELS_PER_BEAT, 50) + 8; // +8 for gap-2
-      const midpoint = accumulatedWidth + childWidth / 2;
-
-      if (mouseX < midpoint) {
-        return i;
-      }
-      accumulatedWidth += childWidth;
-    }
-
-    return sequence.children.length; // Drop at end
-  };
-
-  const handleSequenceAreaDragOver = (e: DragEvent) => {
-    e.preventDefault();
-    const index = calculateDropIndex(e);
-    setDragOverIndex(index);
-  };
-
-  const handleDragLeave = () => {
-    setDragOverIndex(null);
-  };
-
-  const handleSequenceAreaDrop = (e: DragEvent) => {
-    e.preventDefault();
-    const index = dragOverIndex ?? calculateDropIndex(e);
-    setDragOverIndex(null);
-
-    const patternId = e.dataTransfer.getData('patternId');
-    const fromIndex = e.dataTransfer.getData('fromIndex');
-    const fromSequenceId = e.dataTransfer.getData('fromSequenceId');
-
-    if (fromIndex !== '' && fromSequenceId === sequence.id) {
-      // Reordering within same sequence
-      const from = parseInt(fromIndex);
-      // Adjust target index if moving forward
-      const to = from < index ? index - 1 : index;
-      if (from !== to) {
-        reorderSequence(sequence.id, from, to);
-      }
-    } else if (patternId) {
-      // Adding from palette
-      addToSequence(sequence.id, patternId, index);
-    }
-  };
-
-  // Calculate position for the drop indicator line
-  const getDropIndicatorPosition = (): number => {
-    if (dragOverIndex === null || dragOverIndex === 0) return 0;
-
-    let position = 0;
-    for (let i = 0; i < dragOverIndex && i < sequence.children.length; i++) {
-      const child = patterns[sequence.children[i]];
-      if (child) {
-        position += Math.max(child.length * PIXELS_PER_BEAT, 50) + 8; // +8 for gap-2
-      }
-    }
-    return position - 2; // -2 to center the indicator
-  };
-
-  const handleItemDragStart = (e: DragEvent, index: number) => {
-    e.dataTransfer.setData('fromIndex', index.toString());
-    e.dataTransfer.setData('fromSequenceId', sequence.id);
-    e.dataTransfer.effectAllowed = 'move';
-  };
 
   const handleRename = (name: string) => {
     updatePattern(sequence.id, { name });
@@ -294,6 +271,25 @@ function Container({ sequence, isFirst }: ContainerProps) {
     setSelectedItemIndex(null);
   };
 
+  // Calculate if this container's pattern is currently playing
+  const isPlaying = transport.isPlaying && selection.selectedPatternId === sequence.id;
+  const currentBeat = isPlaying ? transport.currentBeat % sequence.length : undefined;
+
+  // Build sortable items list
+  const sortableItems = sequence.children.map((id, index) => `${sequence.id}-${index}-${id}`);
+
+  // Calculate beat offsets for each child
+  const childBeatOffsets = useMemo(() => {
+    const offsets: number[] = [];
+    let accumulated = 0;
+    for (const childId of sequence.children) {
+      offsets.push(accumulated);
+      const child = patterns[childId];
+      accumulated += child?.length ?? 0;
+    }
+    return offsets;
+  }, [sequence.children, patterns]);
+
   return (
     <div className={`bg-zinc-900 rounded-lg border border-zinc-700 ${!isFirst ? 'mt-4' : ''}`}>
       {/* Name bar */}
@@ -318,17 +314,16 @@ function Container({ sequence, isFirst }: ContainerProps) {
 
       {/* Sequence area */}
       <div
-        ref={containerRef}
-        className="p-4 min-h-[80px] overflow-x-auto"
+        ref={setDropRef}
+        className={`p-4 min-h-[100px] overflow-x-auto transition-colors ${
+          isOver ? 'bg-emerald-500/10' : ''
+        }`}
         onClick={handleContainerClick}
-        onDragOver={handleSequenceAreaDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleSequenceAreaDrop}
       >
         {sequence.children.length === 0 ? (
           <div
-            className={`h-16 border-2 border-dashed rounded-lg flex items-center justify-center transition-colors ${
-              dragOverIndex === 0 ? 'border-emerald-500 bg-emerald-500/10' : 'border-zinc-700'
+            className={`h-20 border-2 border-dashed rounded-lg flex items-center justify-center transition-colors ${
+              isOver ? 'border-emerald-500 bg-emerald-500/5' : 'border-zinc-700'
             }`}
           >
             <p className="text-zinc-500 text-sm">
@@ -336,32 +331,23 @@ function Container({ sequence, isFirst }: ContainerProps) {
             </p>
           </div>
         ) : (
-          <div className="flex gap-2 items-stretch relative">
-            {/* Drop indicator */}
-            {dragOverIndex !== null && (
-              <div
-                className="absolute top-0 bottom-0 w-1 bg-emerald-500 rounded z-10 transition-all"
-                style={{ left: getDropIndicatorPosition() }}
-              />
-            )}
-
-            {sequence.children.map((childId, index) => {
-              const child = patterns[childId];
-              if (!child) return null;
-
-              return (
-                <SequenceItem
+          <SortableContext items={sortableItems} strategy={horizontalListSortingStrategy}>
+            <div className="flex gap-2 items-start min-w-max">
+              {sequence.children.map((childId, index) => (
+                <SortableItem
                   key={`${childId}-${index}`}
-                  pattern={child}
+                  id={childId}
+                  sequenceId={sequence.id}
                   index={index}
                   isSelected={selectedItemIndex === index}
                   onSelect={() => setSelectedItemIndex(index)}
-                  onDragStart={handleItemDragStart}
                   onContextMenu={(e) => handleItemContextMenu(e, index)}
+                  currentBeat={currentBeat}
+                  patternStartBeat={childBeatOffsets[index]}
                 />
-              );
-            })}
-          </div>
+              ))}
+            </div>
+          </SortableContext>
         )}
       </div>
 

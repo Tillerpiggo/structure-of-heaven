@@ -3,51 +3,8 @@
 import { usePatternStore } from '@/lib/store';
 import { isAtomPattern, isSequencePattern, Pattern } from '@/lib/types';
 import { useMemo } from 'react';
-import { useDraggable } from '@dnd-kit/core';
-import { CSS } from '@dnd-kit/utilities';
+import { Droppable, Draggable } from '@hello-pangea/dnd';
 import { PatternBlock } from './PatternBlock';
-import { PaletteDragData } from './dnd';
-
-// Draggable palette item
-interface DraggablePaletteItemProps {
-  pattern: Pattern;
-  patterns: Record<string, Pattern>;
-}
-
-function DraggablePaletteItem({ pattern, patterns }: DraggablePaletteItemProps) {
-  const dragData: PaletteDragData = {
-    type: 'palette-item',
-    patternId: pattern.id,
-  };
-
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
-    id: `palette-${pattern.id}`,
-    data: dragData,
-  });
-
-  const style = {
-    transform: CSS.Translate.toString(transform),
-    opacity: isDragging ? 0.3 : 1,
-    transition: 'opacity 150ms ease',
-  };
-
-  return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      {...listeners}
-      {...attributes}
-      className="cursor-grab active:cursor-grabbing w-fit"
-    >
-      <PatternBlock
-        pattern={pattern}
-        patterns={patterns}
-        showLabel={false}
-        size="small"
-      />
-    </div>
-  );
-}
 
 // Section header in the palette
 function SectionHeader({ title }: { title: string }) {
@@ -95,6 +52,16 @@ export function DetailPanel() {
     return { levels: levelGroups, primitives };
   }, [selectedLevel, patterns, levels]);
 
+  // Flatten all patterns for the droppable
+  const allPalettePatterns = useMemo(() => {
+    const result: Pattern[] = [];
+    for (const group of groupedPatterns.levels) {
+      result.push(...group.patterns);
+    }
+    result.push(...groupedPatterns.primitives);
+    return result;
+  }, [groupedPatterns]);
+
   // If no level selected or viewing level 0
   if (!selectedLevel || selectedLevel.number === 0) {
     return (
@@ -111,6 +78,9 @@ export function DetailPanel() {
 
   const hasPatterns = groupedPatterns.levels.length > 0 || groupedPatterns.primitives.length > 0;
 
+  // Track index across all patterns for draggable
+  let globalIndex = 0;
+
   return (
     <div className="w-64 bg-zinc-900 border-l border-zinc-700 flex flex-col">
       <div className="p-4 border-b border-zinc-700">
@@ -120,48 +90,99 @@ export function DetailPanel() {
         </p>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4">
-        {!hasPatterns ? (
-          <div className="text-center text-zinc-500 text-xs py-8">
-            <p className="mb-2">No patterns available</p>
-            <p>Primitives will appear here</p>
-          </div>
-        ) : (
-          <>
-            {/* User-created patterns from lower levels (descending order) */}
-            {groupedPatterns.levels.map(({ levelNumber, levelName, patterns: levelPatterns }) => (
-              <div key={levelNumber}>
-                <SectionHeader title={levelName} />
-                <div className="flex flex-col gap-2">
-                  {levelPatterns.map((pattern) => (
-                    <DraggablePaletteItem
-                      key={pattern.id}
-                      pattern={pattern}
-                      patterns={patterns}
-                    />
-                  ))}
-                </div>
+      <Droppable droppableId="palette" isDropDisabled={true}>
+        {(provided) => (
+          <div
+            ref={provided.innerRef}
+            {...provided.droppableProps}
+            className="flex-1 overflow-y-auto p-4"
+          >
+            {!hasPatterns ? (
+              <div className="text-center text-zinc-500 text-xs py-8">
+                <p className="mb-2">No patterns available</p>
+                <p>Primitives will appear here</p>
               </div>
-            ))}
+            ) : (
+              <>
+                {/* User-created patterns from lower levels (descending order) */}
+                {groupedPatterns.levels.map(({ levelNumber, levelName, patterns: levelPatterns }) => (
+                  <div key={levelNumber}>
+                    <SectionHeader title={levelName} />
+                    <div className="flex flex-col gap-2">
+                      {levelPatterns.map((pattern) => {
+                        const index = globalIndex++;
+                        return (
+                          <Draggable
+                            key={pattern.id}
+                            draggableId={`palette-${pattern.id}`}
+                            index={index}
+                          >
+                            {(provided, snapshot) => (
+                              <div
+                                ref={provided.innerRef}
+                                {...provided.draggableProps}
+                                {...provided.dragHandleProps}
+                                className={`cursor-grab active:cursor-grabbing w-fit ${
+                                  snapshot.isDragging ? 'opacity-50' : ''
+                                }`}
+                              >
+                                <PatternBlock
+                                  pattern={pattern}
+                                  patterns={patterns}
+                                  showLabel={false}
+                                  size="small"
+                                />
+                              </div>
+                            )}
+                          </Draggable>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
 
-            {/* Primitives section at bottom */}
-            {groupedPatterns.primitives.length > 0 && (
-              <div>
-                <SectionHeader title="Primitives" />
-                <div className="flex flex-col gap-2">
-                  {groupedPatterns.primitives.map((pattern) => (
-                    <DraggablePaletteItem
-                      key={pattern.id}
-                      pattern={pattern}
-                      patterns={patterns}
-                    />
-                  ))}
-                </div>
-              </div>
+                {/* Primitives section at bottom */}
+                {groupedPatterns.primitives.length > 0 && (
+                  <div>
+                    <SectionHeader title="Primitives" />
+                    <div className="flex flex-col gap-2">
+                      {groupedPatterns.primitives.map((pattern) => {
+                        const index = globalIndex++;
+                        return (
+                          <Draggable
+                            key={pattern.id}
+                            draggableId={`palette-${pattern.id}`}
+                            index={index}
+                          >
+                            {(provided, snapshot) => (
+                              <div
+                                ref={provided.innerRef}
+                                {...provided.draggableProps}
+                                {...provided.dragHandleProps}
+                                className={`cursor-grab active:cursor-grabbing w-fit ${
+                                  snapshot.isDragging ? 'opacity-50' : ''
+                                }`}
+                              >
+                                <PatternBlock
+                                  pattern={pattern}
+                                  patterns={patterns}
+                                  showLabel={false}
+                                  size="small"
+                                />
+                              </div>
+                            )}
+                          </Draggable>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </>
             )}
-          </>
+            {provided.placeholder}
+          </div>
         )}
-      </div>
+      </Droppable>
 
       {/* Help text at bottom */}
       <div className="p-4 border-t border-zinc-700 bg-zinc-800/30">

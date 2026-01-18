@@ -3,26 +3,8 @@
 import { usePatternStore } from '@/lib/store';
 import { isSequencePattern, SequencePattern } from '@/lib/types';
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
-import {
-  SortableContext,
-  horizontalListSortingStrategy,
-  useSortable,
-  defaultAnimateLayoutChanges,
-  AnimateLayoutChanges,
-} from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
-import { useDroppable } from '@dnd-kit/core';
+import { Droppable, Draggable } from '@hello-pangea/dnd';
 import { PatternBlock } from './PatternBlock';
-import { SequenceItemDragData } from './dnd';
-
-// Only animate layout changes during active sorting, not after drop
-const animateLayoutChanges: AnimateLayoutChanges = (args) => {
-  const { isSorting, wasDragging } = args;
-  if (isSorting || wasDragging) {
-    return defaultAnimateLayoutChanges(args);
-  }
-  return false;
-};
 
 // Rename dialog component
 interface RenameDialogProps {
@@ -82,128 +64,6 @@ function RenameDialog({ currentName, onSave, onClose }: RenameDialogProps) {
   );
 }
 
-// Simple sortable item - uses native dnd-kit transforms
-interface SortableItemProps {
-  id: string;
-  patternId: string;
-  sequenceId: string;
-  index: number;
-  isSelected: boolean;
-  onSelect: () => void;
-  onContextMenu: (e: React.MouseEvent) => void;
-  currentBeat?: number;
-  patternStartBeat: number;
-}
-
-function SortableItem({
-  id,
-  patternId,
-  sequenceId,
-  index,
-  isSelected,
-  onSelect,
-  onContextMenu,
-  currentBeat,
-  patternStartBeat,
-}: SortableItemProps) {
-  const patterns = usePatternStore((state) => state.patterns);
-  const pattern = patterns[patternId];
-
-  const dragData: SequenceItemDragData = {
-    type: 'sequence-item',
-    patternId,
-    sourceSequenceId: sequenceId,
-    sourceIndex: index,
-  };
-
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({
-    id,
-    data: dragData,
-    animateLayoutChanges,
-  });
-
-  const style = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    opacity: isDragging ? 0.5 : 1,
-    zIndex: isDragging ? 1 : 0,
-  };
-
-  if (!pattern) return null;
-
-  return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      {...attributes}
-      {...listeners}
-      onClick={(e) => {
-        e.stopPropagation();
-        onSelect();
-      }}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        onContextMenu(e);
-      }}
-      className={`cursor-grab active:cursor-grabbing flex-shrink-0 touch-none ${
-        isSelected ? 'ring-2 ring-white ring-offset-2 ring-offset-zinc-900 rounded-md' : ''
-      }`}
-    >
-      <PatternBlock
-        pattern={pattern}
-        patterns={patterns}
-        currentBeat={currentBeat}
-        patternStartBeat={patternStartBeat}
-        showLabel={false}
-        size="medium"
-      />
-    </div>
-  );
-}
-
-// Drop zone at the end of a sequence for adding new items
-interface DropZoneProps {
-  sequenceId: string;
-  index: number;
-  isEmpty: boolean;
-}
-
-function DropZone({ sequenceId, index, isEmpty }: DropZoneProps) {
-  const { setNodeRef, isOver } = useDroppable({
-    id: `dropzone-${sequenceId}`,
-    data: {
-      type: 'end-zone',
-      sequenceId,
-      index,
-    },
-  });
-
-  return (
-    <div
-      ref={setNodeRef}
-      className={`flex-shrink-0 transition-all duration-150 ${
-        isEmpty ? 'flex-1' : 'w-16'
-      } ${
-        isOver
-          ? 'bg-emerald-500/20 border-emerald-500'
-          : 'bg-transparent border-transparent hover:border-zinc-600'
-      } border-2 border-dashed rounded-lg min-h-[60px] flex items-center justify-center`}
-    >
-      {isEmpty && (
-        <span className="text-zinc-500 text-sm">Drop patterns here</span>
-      )}
-    </div>
-  );
-}
-
 // Context menu for items
 interface ContextMenuProps {
   x: number;
@@ -241,7 +101,7 @@ function ContextMenu({ x, y, onDelete, onClose }: ContextMenuProps) {
   );
 }
 
-// Container component - represents a single pattern (sequence) at the current level
+// Container component
 interface ContainerProps {
   sequence: SequencePattern;
   isFirst: boolean;
@@ -261,7 +121,7 @@ function Container({ sequence, isFirst }: ContainerProps) {
   const [selectedItemIndex, setSelectedItemIndex] = useState<number | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; index: number } | null>(null);
 
-  // Handle keyboard events for delete
+  // Handle keyboard delete
   useEffect(() => {
     const handleKeyDown = (e: globalThis.KeyboardEvent) => {
       if (selectedItemIndex !== null && (e.key === 'Delete' || e.key === 'Backspace')) {
@@ -289,6 +149,7 @@ function Container({ sequence, isFirst }: ContainerProps) {
   };
 
   const handleContextMenu = (e: React.MouseEvent, index: number) => {
+    e.preventDefault();
     setContextMenu({ x: e.clientX, y: e.clientY, index });
     setSelectedItemIndex(index);
   };
@@ -301,17 +162,11 @@ function Container({ sequence, isFirst }: ContainerProps) {
     }
   };
 
-  // Calculate playback state
+  // Playback state
   const isPlaying = transport.isPlaying && selection.selectedPatternId === sequence.id;
   const currentBeat = isPlaying ? transport.currentBeat % sequence.length : undefined;
 
-  // Create stable sortable IDs - use index as suffix to avoid ID conflicts
-  const sortableIds = useMemo(
-    () => sequence.children.map((_, idx) => `${sequence.id}-item-${idx}`),
-    [sequence.id, sequence.children]
-  );
-
-  // Calculate beat offsets for playhead
+  // Beat offsets for playhead
   const childBeatOffsets = useMemo(() => {
     const offsets: number[] = [];
     let acc = 0;
@@ -367,35 +222,68 @@ function Container({ sequence, isFirst }: ContainerProps) {
         </div>
       </div>
 
-      {/* Sequence content */}
-      <div
-        className="p-4 min-h-[100px] overflow-x-auto"
-        onClick={() => setSelectedItemIndex(null)}
-      >
-        <SortableContext items={sortableIds} strategy={horizontalListSortingStrategy}>
-          <div className="flex gap-2 items-center">
-            {sequence.children.map((childId, index) => (
-              <SortableItem
-                key={sortableIds[index]}
-                id={sortableIds[index]}
-                patternId={childId}
-                sequenceId={sequence.id}
-                index={index}
-                isSelected={selectedItemIndex === index}
-                onSelect={() => setSelectedItemIndex(index)}
-                onContextMenu={(e) => handleContextMenu(e, index)}
-                currentBeat={currentBeat}
-                patternStartBeat={childBeatOffsets[index]}
-              />
-            ))}
-            <DropZone
-              sequenceId={sequence.id}
-              index={sequence.children.length}
-              isEmpty={sequence.children.length === 0}
-            />
+      {/* Droppable sequence area */}
+      <Droppable droppableId={sequence.id} direction="horizontal">
+        {(provided, snapshot) => (
+          <div
+            ref={provided.innerRef}
+            {...provided.droppableProps}
+            className={`p-4 min-h-[100px] overflow-x-auto transition-colors ${
+              snapshot.isDraggingOver ? 'bg-emerald-500/10' : ''
+            }`}
+            onClick={() => setSelectedItemIndex(null)}
+          >
+            {sequence.children.length === 0 && !snapshot.isDraggingOver ? (
+              <div className="h-20 border-2 border-dashed border-zinc-700 rounded-lg flex items-center justify-center">
+                <p className="text-zinc-500 text-sm">Drag patterns here</p>
+              </div>
+            ) : (
+              <div className="flex gap-2 items-center min-w-max">
+                {sequence.children.map((childId, index) => {
+                  const pattern = patterns[childId];
+                  if (!pattern) return null;
+
+                  return (
+                    <Draggable
+                      key={`${sequence.id}-${index}`}
+                      draggableId={`${sequence.id}-${childId}`}
+                      index={index}
+                    >
+                      {(provided, snapshot) => (
+                        <div
+                          ref={provided.innerRef}
+                          {...provided.draggableProps}
+                          {...provided.dragHandleProps}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedItemIndex(index);
+                          }}
+                          onContextMenu={(e) => handleContextMenu(e, index)}
+                          className={`flex-shrink-0 cursor-grab active:cursor-grabbing ${
+                            selectedItemIndex === index
+                              ? 'ring-2 ring-white ring-offset-2 ring-offset-zinc-900 rounded-md'
+                              : ''
+                          } ${snapshot.isDragging ? 'opacity-90 shadow-lg' : ''}`}
+                        >
+                          <PatternBlock
+                            pattern={pattern}
+                            patterns={patterns}
+                            currentBeat={currentBeat}
+                            patternStartBeat={childBeatOffsets[index]}
+                            showLabel={false}
+                            size="medium"
+                          />
+                        </div>
+                      )}
+                    </Draggable>
+                  );
+                })}
+                {provided.placeholder}
+              </div>
+            )}
           </div>
-        </SortableContext>
-      </div>
+        )}
+      </Droppable>
 
       {/* Dialogs */}
       {isRenaming && (
@@ -427,7 +315,6 @@ export function MainCanvas() {
 
   const selectedLevel = levels.find((l) => l.id === selection.selectedLevelId);
 
-  // Get all sequence patterns (containers) at the current level
   const containers = useMemo(() => {
     if (!selectedLevel) return [];
     return getPatternsForLevel(selectedLevel.number).filter(
@@ -465,15 +352,13 @@ export function MainCanvas() {
         <>
           {/* Header */}
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-semibold text-white">
-              {selectedLevel.name}
-            </h2>
+            <h2 className="text-lg font-semibold text-white">{selectedLevel.name}</h2>
             <span className="text-xs text-zinc-500">
               {containers.length} container{containers.length !== 1 ? 's' : ''}
             </span>
           </div>
 
-          {/* Containers list */}
+          {/* Containers */}
           <div className="space-y-0">
             {containers.map((container, index) => (
               <Container key={container.id} sequence={container} isFirst={index === 0} />
@@ -491,7 +376,6 @@ export function MainCanvas() {
             Add Container
           </button>
 
-          {/* Empty state */}
           {containers.length === 0 && (
             <p className="mt-4 text-sm text-zinc-500 text-center">
               No containers yet. Click &quot;Add Container&quot; to create your first pattern.

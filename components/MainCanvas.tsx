@@ -7,14 +7,22 @@ import {
   SortableContext,
   horizontalListSortingStrategy,
   useSortable,
+  defaultAnimateLayoutChanges,
+  AnimateLayoutChanges,
 } from '@dnd-kit/sortable';
-import { useDroppable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
+import { useDroppable } from '@dnd-kit/core';
 import { PatternBlock } from './PatternBlock';
-import { SequenceItemDragData, useDndState } from './dnd';
+import { SequenceItemDragData } from './dnd';
 
-// Pixels per beat for rendering
-const PIXELS_PER_BEAT = 60;
+// Only animate layout changes during active sorting, not after drop
+const animateLayoutChanges: AnimateLayoutChanges = (args) => {
+  const { isSorting, wasDragging } = args;
+  if (isSorting || wasDragging) {
+    return defaultAnimateLayoutChanges(args);
+  }
+  return false;
+};
 
 // Rename dialog component
 interface RenameDialogProps {
@@ -74,86 +82,10 @@ function RenameDialog({ currentName, onSave, onClose }: RenameDialogProps) {
   );
 }
 
-// Context menu for items within a container
-interface ItemContextMenuProps {
-  x: number;
-  y: number;
-  onDelete: () => void;
-  onClose: () => void;
-}
-
-function ItemContextMenu({ x, y, onDelete, onClose }: ItemContextMenuProps) {
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        onClose();
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [onClose]);
-
-  return (
-    <div
-      ref={menuRef}
-      className="fixed bg-zinc-800 border border-zinc-700 rounded-lg shadow-xl py-1 z-50 min-w-[100px]"
-      style={{ left: x, top: y }}
-    >
-      <button
-        onClick={onDelete}
-        className="w-full px-3 py-1.5 text-left text-sm text-red-400 hover:bg-zinc-700 transition-colors"
-      >
-        Delete
-      </button>
-    </div>
-  );
-}
-
-// End zone for dropping items at the end of a sequence
-interface EndZoneProps {
-  sequenceId: string;
-  index: number;
-}
-
-function EndZone({ sequenceId, index }: EndZoneProps) {
-  const { activeId, activeData } = useDndState();
-  const patterns = usePatternStore((state) => state.patterns);
-  const { setNodeRef, isOver } = useDroppable({
-    id: `endzone-${sequenceId}`,
-    data: {
-      type: 'end-zone',
-      sequenceId,
-      index,
-    },
-  });
-
-  // Only show when dragging
-  if (!activeId || !activeData) return null;
-
-  // Get the pattern being dragged
-  const activePattern = patterns[activeData.patternId];
-  if (!activePattern) return null;
-
-  return (
-    <div
-      ref={setNodeRef}
-      className={`flex-shrink-0 transition-opacity ${isOver ? 'opacity-60' : 'opacity-30'}`}
-    >
-      <PatternBlock
-        pattern={activePattern}
-        patterns={patterns}
-        showLabel={false}
-        size="medium"
-      />
-    </div>
-  );
-}
-
-// Sortable item within a container
+// Simple sortable item - uses native dnd-kit transforms
 interface SortableItemProps {
   id: string;
+  patternId: string;
   sequenceId: string;
   index: number;
   isSelected: boolean;
@@ -165,6 +97,7 @@ interface SortableItemProps {
 
 function SortableItem({
   id,
+  patternId,
   sequenceId,
   index,
   isSelected,
@@ -174,14 +107,11 @@ function SortableItem({
   patternStartBeat,
 }: SortableItemProps) {
   const patterns = usePatternStore((state) => state.patterns);
-  const pattern = patterns[id];
-
-  // Use | as separator to avoid conflicts with hyphens in IDs
-  const sortableId = `${sequenceId}|${index}`;
+  const pattern = patterns[patternId];
 
   const dragData: SequenceItemDragData = {
     type: 'sequence-item',
-    patternId: id,
+    patternId,
     sourceSequenceId: sequenceId,
     sourceIndex: index,
   };
@@ -194,16 +124,16 @@ function SortableItem({
     transition,
     isDragging,
   } = useSortable({
-    id: sortableId,
+    id,
     data: dragData,
+    animateLayoutChanges,
   });
 
   const style = {
     transform: CSS.Transform.toString(transform),
     transition,
-    // Hide completely while dragging to prevent snap-back visual glitch
-    opacity: isDragging ? 0 : 1,
-    pointerEvents: isDragging ? 'none' as const : 'auto' as const,
+    opacity: isDragging ? 0.5 : 1,
+    zIndex: isDragging ? 1 : 0,
   };
 
   if (!pattern) return null;
@@ -223,7 +153,7 @@ function SortableItem({
         e.stopPropagation();
         onContextMenu(e);
       }}
-      className={`cursor-grab active:cursor-grabbing flex-shrink-0 ${
+      className={`cursor-grab active:cursor-grabbing flex-shrink-0 touch-none ${
         isSelected ? 'ring-2 ring-white ring-offset-2 ring-offset-zinc-900 rounded-md' : ''
       }`}
     >
@@ -235,6 +165,78 @@ function SortableItem({
         showLabel={false}
         size="medium"
       />
+    </div>
+  );
+}
+
+// Drop zone at the end of a sequence for adding new items
+interface DropZoneProps {
+  sequenceId: string;
+  index: number;
+  isEmpty: boolean;
+}
+
+function DropZone({ sequenceId, index, isEmpty }: DropZoneProps) {
+  const { setNodeRef, isOver } = useDroppable({
+    id: `dropzone-${sequenceId}`,
+    data: {
+      type: 'end-zone',
+      sequenceId,
+      index,
+    },
+  });
+
+  return (
+    <div
+      ref={setNodeRef}
+      className={`flex-shrink-0 transition-all duration-150 ${
+        isEmpty ? 'flex-1' : 'w-16'
+      } ${
+        isOver
+          ? 'bg-emerald-500/20 border-emerald-500'
+          : 'bg-transparent border-transparent hover:border-zinc-600'
+      } border-2 border-dashed rounded-lg min-h-[60px] flex items-center justify-center`}
+    >
+      {isEmpty && (
+        <span className="text-zinc-500 text-sm">Drop patterns here</span>
+      )}
+    </div>
+  );
+}
+
+// Context menu for items
+interface ContextMenuProps {
+  x: number;
+  y: number;
+  onDelete: () => void;
+  onClose: () => void;
+}
+
+function ContextMenu({ x, y, onDelete, onClose }: ContextMenuProps) {
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        onClose();
+      }
+    };
+    document.addEventListener('mousedown', handleClick);
+    return () => document.removeEventListener('mousedown', handleClick);
+  }, [onClose]);
+
+  return (
+    <div
+      ref={menuRef}
+      className="fixed bg-zinc-800 border border-zinc-700 rounded-lg shadow-xl py-1 z-50 min-w-[100px]"
+      style={{ left: x, top: y }}
+    >
+      <button
+        onClick={onDelete}
+        className="w-full px-3 py-1.5 text-left text-sm text-red-400 hover:bg-zinc-700 transition-colors"
+      >
+        Delete
+      </button>
     </div>
   );
 }
@@ -259,18 +261,6 @@ function Container({ sequence, isFirst }: ContainerProps) {
   const [selectedItemIndex, setSelectedItemIndex] = useState<number | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; index: number } | null>(null);
 
-  const { activeId } = useDndState();
-
-  // Set up as droppable
-  const { setNodeRef: setDropRef, isOver } = useDroppable({
-    id: `container-${sequence.id}`,
-    data: {
-      type: 'container',
-      sequenceId: sequence.id,
-      index: sequence.children.length, // Default drop at end
-    },
-  });
-
   // Handle keyboard events for delete
   useEffect(() => {
     const handleKeyDown = (e: globalThis.KeyboardEvent) => {
@@ -280,7 +270,6 @@ function Container({ sequence, isFirst }: ContainerProps) {
         setSelectedItemIndex(null);
       }
     };
-
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [selectedItemIndex, sequence.id, removeFromSequence]);
@@ -299,7 +288,7 @@ function Container({ sequence, isFirst }: ContainerProps) {
     }
   };
 
-  const handleItemContextMenu = (e: React.MouseEvent, index: number) => {
+  const handleContextMenu = (e: React.MouseEvent, index: number) => {
     setContextMenu({ x: e.clientX, y: e.clientY, index });
     setSelectedItemIndex(index);
   };
@@ -312,31 +301,28 @@ function Container({ sequence, isFirst }: ContainerProps) {
     }
   };
 
-  // Click outside to deselect
-  const handleContainerClick = () => {
-    setSelectedItemIndex(null);
-  };
-
-  // Calculate if this container's pattern is currently playing
+  // Calculate playback state
   const isPlaying = transport.isPlaying && selection.selectedPatternId === sequence.id;
   const currentBeat = isPlaying ? transport.currentBeat % sequence.length : undefined;
 
-  // Build sortable items list - use | separator for reliable parsing
-  const sortableItems = sequence.children.map((_, index) => `${sequence.id}|${index}`);
+  // Create stable sortable IDs - use index as suffix to avoid ID conflicts
+  const sortableIds = useMemo(
+    () => sequence.children.map((_, idx) => `${sequence.id}-item-${idx}`),
+    [sequence.id, sequence.children]
+  );
 
-  // Calculate beat offsets for each child
+  // Calculate beat offsets for playhead
   const childBeatOffsets = useMemo(() => {
     const offsets: number[] = [];
-    let accumulated = 0;
+    let acc = 0;
     for (const childId of sequence.children) {
-      offsets.push(accumulated);
-      const child = patterns[childId];
-      accumulated += child?.length ?? 0;
+      offsets.push(acc);
+      acc += patterns[childId]?.length ?? 0;
     }
     return offsets;
   }, [sequence.children, patterns]);
 
-  // Handle native drag for arrangement timeline
+  // Native drag for arrangement timeline
   const handleNativeDragStart = (e: React.DragEvent) => {
     e.dataTransfer.setData('patternId', sequence.id);
     e.dataTransfer.effectAllowed = 'copy';
@@ -352,7 +338,7 @@ function Container({ sequence, isFirst }: ContainerProps) {
       draggable
       onDragStart={handleNativeDragStart}
     >
-      {/* Name bar - click to select for playback */}
+      {/* Header */}
       <div
         className={`flex items-center justify-between px-4 py-2 border-b rounded-t-lg cursor-pointer transition-colors ${
           isSelected ? 'border-emerald-500/50 bg-emerald-900/30' : 'border-zinc-700 bg-zinc-800/50 hover:bg-zinc-800'
@@ -362,10 +348,7 @@ function Container({ sequence, isFirst }: ContainerProps) {
         <div className="flex items-center gap-2">
           <span className="text-white font-medium">{sequence.name}</span>
           <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setIsRenaming(true);
-            }}
+            onClick={(e) => { e.stopPropagation(); setIsRenaming(true); }}
             className="text-zinc-500 hover:text-zinc-300 text-xs"
             title="Rename"
           >
@@ -375,10 +358,7 @@ function Container({ sequence, isFirst }: ContainerProps) {
         <div className="flex items-center gap-3">
           <span className="text-xs text-zinc-500">{sequence.length} beats</span>
           <button
-            onClick={(e) => {
-              e.stopPropagation();
-              handleDeleteContainer();
-            }}
+            onClick={(e) => { e.stopPropagation(); handleDeleteContainer(); }}
             className="text-zinc-500 hover:text-red-400 transition-colors text-sm"
             title="Delete container"
           >
@@ -387,48 +367,37 @@ function Container({ sequence, isFirst }: ContainerProps) {
         </div>
       </div>
 
-      {/* Sequence area */}
+      {/* Sequence content */}
       <div
-        ref={setDropRef}
-        className={`p-4 min-h-[100px] overflow-x-auto transition-colors ${
-          isOver ? 'bg-emerald-500/10' : ''
-        }`}
-        onClick={handleContainerClick}
+        className="p-4 min-h-[100px] overflow-x-auto"
+        onClick={() => setSelectedItemIndex(null)}
       >
-        {sequence.children.length === 0 ? (
-          <div
-            className={`h-20 border-2 border-dashed rounded-lg flex items-center justify-center transition-colors ${
-              isOver ? 'border-emerald-500 bg-emerald-500/5' : 'border-zinc-700'
-            }`}
-          >
-            <p className="text-zinc-500 text-sm">
-              Drag patterns here from the right panel
-            </p>
+        <SortableContext items={sortableIds} strategy={horizontalListSortingStrategy}>
+          <div className="flex gap-2 items-center">
+            {sequence.children.map((childId, index) => (
+              <SortableItem
+                key={sortableIds[index]}
+                id={sortableIds[index]}
+                patternId={childId}
+                sequenceId={sequence.id}
+                index={index}
+                isSelected={selectedItemIndex === index}
+                onSelect={() => setSelectedItemIndex(index)}
+                onContextMenu={(e) => handleContextMenu(e, index)}
+                currentBeat={currentBeat}
+                patternStartBeat={childBeatOffsets[index]}
+              />
+            ))}
+            <DropZone
+              sequenceId={sequence.id}
+              index={sequence.children.length}
+              isEmpty={sequence.children.length === 0}
+            />
           </div>
-        ) : (
-          <SortableContext items={sortableItems} strategy={horizontalListSortingStrategy}>
-            <div className="flex gap-2 items-start min-w-max">
-              {sequence.children.map((childId, index) => (
-                <SortableItem
-                  key={`${childId}-${index}`}
-                  id={childId}
-                  sequenceId={sequence.id}
-                  index={index}
-                  isSelected={selectedItemIndex === index}
-                  onSelect={() => setSelectedItemIndex(index)}
-                  onContextMenu={(e) => handleItemContextMenu(e, index)}
-                  currentBeat={currentBeat}
-                  patternStartBeat={childBeatOffsets[index]}
-                />
-              ))}
-              {/* End zone for dropping at end of list */}
-              <EndZone sequenceId={sequence.id} index={sequence.children.length} />
-            </div>
-          </SortableContext>
-        )}
+        </SortableContext>
       </div>
 
-      {/* Rename dialog */}
+      {/* Dialogs */}
       {isRenaming && (
         <RenameDialog
           currentName={sequence.name}
@@ -436,10 +405,8 @@ function Container({ sequence, isFirst }: ContainerProps) {
           onClose={() => setIsRenaming(false)}
         />
       )}
-
-      {/* Item context menu */}
       {contextMenu && (
-        <ItemContextMenu
+        <ContextMenu
           x={contextMenu.x}
           y={contextMenu.y}
           onDelete={handleDeleteItem}

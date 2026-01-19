@@ -32,6 +32,17 @@ export function TopBar() {
   const [editName, setEditName] = useState('');
   const nameInputRef = useRef<HTMLInputElement>(null);
 
+  // Local state for BPM input to allow free typing
+  const [bpmInput, setBpmInput] = useState(transport.bpm.toString());
+  const [isBpmFocused, setIsBpmFocused] = useState(false);
+
+  // Sync bpmInput with transport.bpm when not focused
+  useEffect(() => {
+    if (!isBpmFocused) {
+      setBpmInput(transport.bpm.toString());
+    }
+  }, [transport.bpm, isBpmFocused]);
+
   // Handle project name editing
   const handleStartEditName = useCallback(() => {
     if (currentProject) {
@@ -179,12 +190,34 @@ export function TopBar() {
 
   const handleBpmChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
-      const value = parseInt(e.target.value, 10);
-      if (!isNaN(value)) {
-        setBpm(value);
+      setBpmInput(e.target.value);
+    },
+    []
+  );
+
+  const commitBpm = useCallback(() => {
+    const value = parseInt(bpmInput, 10);
+    if (!isNaN(value) && value >= 20 && value <= 300) {
+      setBpm(value);
+    } else {
+      // Reset to current BPM if invalid
+      setBpmInput(transport.bpm.toString());
+    }
+    setIsBpmFocused(false);
+  }, [bpmInput, setBpm, transport.bpm]);
+
+  const handleBpmKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (e.key === 'Enter') {
+        commitBpm();
+        (e.target as HTMLInputElement).blur();
+      } else if (e.key === 'Escape') {
+        setBpmInput(transport.bpm.toString());
+        setIsBpmFocused(false);
+        (e.target as HTMLInputElement).blur();
       }
     },
-    [setBpm]
+    [commitBpm, transport.bpm]
   );
 
   // Keyboard shortcuts
@@ -319,11 +352,13 @@ export function TopBar() {
       <div className="flex items-center gap-3">
         <label style={{ color: 'rgba(140, 160, 200, 0.7)' }} className="text-sm">BPM</label>
         <input
-          type="number"
-          value={transport.bpm}
+          type="text"
+          inputMode="numeric"
+          value={bpmInput}
           onChange={handleBpmChange}
-          min={20}
-          max={300}
+          onFocus={() => setIsBpmFocused(true)}
+          onBlur={commitBpm}
+          onKeyDown={handleBpmKeyDown}
           className="w-16 px-2 py-1 rounded text-white text-center text-sm focus:outline-none transition-all duration-200"
           style={{
             background: 'rgba(60, 80, 120, 0.25)',

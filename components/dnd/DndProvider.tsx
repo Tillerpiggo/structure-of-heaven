@@ -63,7 +63,8 @@ export function DndProvider({ children }: DndProviderProps) {
     // Handle moving between containers - look up pattern ID from source sequence
     const sourceSequence = patterns[source.droppableId];
     if (sourceSequence && 'children' in sourceSequence) {
-      const patternId = sourceSequence.children[source.index];
+      const child = sourceSequence.children[source.index];
+      const patternId = typeof child === 'string' ? child : child.patternId;
       removeFromSequence(source.droppableId, source.index);
       addToSequence(destination.droppableId, patternId, destination.index);
     }

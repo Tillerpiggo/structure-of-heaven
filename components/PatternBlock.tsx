@@ -6,23 +6,24 @@ import { flattenPattern, FlatAtom } from '@/lib/patternUtils';
 import { getLevelColors } from '@/lib/levelColors';
 
 interface BeatSquareProps {
-  type: 'beat' | 'rest';
+  enabled: boolean;
   length: number;
   isPlaying: boolean; // Currently being played
   size: 'small' | 'medium';
   levelNumber: number;
+  onClick?: () => void;
 }
 
-function BeatSquare({ type, length, isPlaying, size, levelNumber }: BeatSquareProps) {
+function BeatSquare({ enabled, length, isPlaying, size, levelNumber, onClick }: BeatSquareProps) {
   const unitSize = size === 'small' ? 16 : 28;
   const width = length * unitSize;
   const height = unitSize;
 
   const colors = useMemo(() => getLevelColors(levelNumber), [levelNumber]);
 
-  // Get background color based on type and playing state
+  // Get background color based on enabled state and playing state
   const getBackgroundColor = () => {
-    if (type === 'rest') {
+    if (!enabled) {
       return isPlaying ? colors.restActive : colors.restBase;
     }
     return isPlaying ? colors.beatActive : colors.beatBase;
@@ -30,13 +31,14 @@ function BeatSquare({ type, length, isPlaying, size, levelNumber }: BeatSquarePr
 
   return (
     <div
-      className="rounded-sm transition-colors duration-100"
+      className={`rounded-sm transition-colors duration-100 ${onClick ? 'cursor-pointer hover:opacity-80' : ''}`}
       style={{
         width: Math.max(width, unitSize),
         height,
         minWidth: unitSize,
         backgroundColor: getBackgroundColor(),
       }}
+      onClick={onClick}
     />
   );
 }
@@ -50,6 +52,8 @@ interface PatternBlockProps {
   size?: 'small' | 'medium';
   className?: string;
   onPlay?: () => void;
+  onHitClick?: (index: number) => void; // Callback when a hit is clicked
+  enabled?: boolean; // Enabled state from parent sequence (defaults to true)
 }
 
 export function PatternBlock({
@@ -61,11 +65,13 @@ export function PatternBlock({
   size = 'medium',
   className = '',
   onPlay,
+  onHitClick,
+  enabled = true,
 }: PatternBlockProps) {
   // Flatten pattern to get sequence of atoms
   const atoms = useMemo(
-    () => flattenPattern(pattern, patterns),
-    [pattern, patterns]
+    () => flattenPattern(pattern, patterns, enabled),
+    [pattern, patterns, enabled]
   );
 
   const colors = useMemo(() => getLevelColors(pattern.level), [pattern.level]);
@@ -91,11 +97,6 @@ export function PatternBlock({
 
   // Get the color of the border based on pattern type
   const getBorderColor = () => {
-    if (isAtomPattern(pattern)) {
-      return pattern.atomType === 'beat'
-        ? colors.border
-        : 'rgba(80, 90, 110, 0.5)';
-    }
     return colors.border;
   };
 
@@ -109,11 +110,12 @@ export function PatternBlock({
         {atoms.map((atom, index) => (
           <BeatSquare
             key={index}
-            type={atom.atomType}
+            enabled={atom.enabled}
             length={atom.length}
             isPlaying={index === playingIndex}
             size={size}
             levelNumber={pattern.level}
+            onClick={onHitClick ? () => onHitClick(index) : undefined}
           />
         ))}
       </div>
@@ -134,12 +136,12 @@ export function PatternBlock({
         borderColor: getBorderColor(),
       }}
     >
-      {/* Beat/Rest visualization */}
+      {/* Hit visualization */}
       <div className="flex items-center justify-center" style={{ gap }}>
         {atoms.map((atom, index) => (
           <BeatSquare
             key={index}
-            type={atom.atomType}
+            enabled={atom.enabled}
             length={atom.length}
             isPlaying={index === playingIndex}
             size={size}

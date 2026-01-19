@@ -128,6 +128,7 @@ const INSTRUMENT_CONFIGS: Record<InstrumentType, { note: string; create: () => T
 class AudioEngine {
   private synth: Tone.PolySynth | null = null;
   private trackSynths: Map<number, { synth: Tone.MembraneSynth | Tone.MetalSynth | Tone.NoiseSynth; type: InstrumentType }> = new Map();
+  private trackGains: Map<number, Tone.Gain> = new Map();
   private isInitialized = false;
   private scheduledEvents: number[] = [];
   private currentBeatCallback: ((beat: number) => void) | null = null;
@@ -154,6 +155,17 @@ class AudioEngine {
     this.isInitialized = true;
   }
 
+  // Get or create a gain node for a specific track
+  private getTrackGain(trackIndex: number): Tone.Gain {
+    if (this.trackGains.has(trackIndex)) {
+      return this.trackGains.get(trackIndex)!;
+    }
+
+    const gain = new Tone.Gain(1).toDestination();
+    this.trackGains.set(trackIndex, gain);
+    return gain;
+  }
+
   // Get or create a synth for a specific track
   private getTrackSynth(trackIndex: number): { synth: Tone.MembraneSynth | Tone.MetalSynth | Tone.NoiseSynth; type: InstrumentType } {
     if (this.trackSynths.has(trackIndex)) {
@@ -165,12 +177,24 @@ class AudioEngine {
     const config = INSTRUMENT_CONFIGS[instrumentType];
 
     const synth = config.create();
-    synth.toDestination();
+    // Connect to track gain node instead of destination
+    synth.connect(this.getTrackGain(trackIndex));
 
     const entry = { synth, type: instrumentType };
     this.trackSynths.set(trackIndex, entry);
 
     return entry;
+  }
+
+  // Update track states (mute/volume)
+  setTrackStates(states: { muted: boolean; volume: number }[]) {
+    states.forEach((state, index) => {
+      const gain = this.trackGains.get(index);
+      if (gain) {
+        const targetValue = state.muted ? 0 : state.volume;
+        gain.gain.rampTo(targetValue, 0.01);
+      }
+    });
   }
 
   setBpm(bpm: number) {
@@ -188,9 +212,11 @@ class AudioEngine {
 
     this.beatUpdateInterval = window.setInterval(() => {
       if (Tone.getTransport().state === 'started' && this.currentBeatCallback) {
-        const currentTime = Tone.getTransport().seconds;
-        const bpm = Tone.getTransport().bpm.value;
-        const currentBeat = (currentTime / 60) * bpm;
+        // Use ticks for accurate beat position that matches event scheduling
+        const transport = Tone.getTransport();
+        const ticks = transport.ticks;
+        const ppq = transport.PPQ; // Pulses per quarter note (default 192)
+        const currentBeat = ticks / ppq;
         this.currentBeatCallback(currentBeat);
       }
     }, 50); // Update every 50ms for smooth animation
@@ -292,11 +318,19 @@ class AudioEngine {
     this.trackSynths.clear();
   }
 
+  private disposeTrackGains() {
+    for (const [_, gain] of this.trackGains) {
+      gain.dispose();
+    }
+    this.trackGains.clear();
+  }
+
   dispose() {
     this.stop();
     this.clearScheduledEvents();
     this.synth?.dispose();
     this.disposeTrackSynths();
+    this.disposeTrackGains();
     this.synth = null;
     this.isInitialized = false;
     this.stopBeatTracking();
@@ -306,12 +340,13 @@ class AudioEngine {
   async exportToAudio(
     events: CompiledEvent[],
     durationInBeats: number,
-    bpm: number
+    bpm: number,
+    trackStates?: { muted: boolean; volume: number }[]
   ): Promise<Blob> {
     const durationInSeconds = (durationInBeats / bpm) * 60 + 2; // Add 2 seconds for tail
 
-    // Create offline synths for each track
-    const offlineTrackSynths = new Map<number, { synth: Tone.MembraneSynth | Tone.MetalSynth | Tone.NoiseSynth; type: InstrumentType }>();
+    // Create offline synths and gains for each track
+    const offlineTrackSynths = new Map<number, { synth: Tone.MembraneSynth | Tone.MetalSynth | Tone.NoiseSynth; type: InstrumentType; gain: Tone.Gain }>();
 
     const getOfflineTrackSynth = (trackIndex: number) => {
       if (offlineTrackSynths.has(trackIndex)) {
@@ -322,7 +357,12 @@ class AudioEngine {
       const config = INSTRUMENT_CONFIGS[instrumentType];
       const synth = config.create();
 
-      const entry = { synth, type: instrumentType };
+      // Get track state and apply mute/volume
+      const state = trackStates?.[trackIndex];
+      const gainValue = state ? (state.muted ? 0 : state.volume) : 1;
+      const gain = new Tone.Gain(gainValue);
+
+      const entry = { synth, type: instrumentType, gain };
       offlineTrackSynths.set(trackIndex, entry);
 
       return entry;
@@ -335,9 +375,10 @@ class AudioEngine {
     }
 
     return Tone.Offline(({ transport }) => {
-      // Connect all synths to destination
-      for (const [_, { synth }] of offlineTrackSynths) {
-        synth.toDestination();
+      // Connect all synths through their gain nodes to destination
+      for (const [_, { synth, gain }] of offlineTrackSynths) {
+        synth.connect(gain);
+        gain.toDestination();
       }
 
       transport.bpm.value = bpm;
@@ -363,9 +404,10 @@ class AudioEngine {
 
       transport.start();
     }, durationInSeconds).then((buffer) => {
-      // Dispose offline synths
-      for (const [_, { synth }] of offlineTrackSynths) {
+      // Dispose offline synths and gains
+      for (const [_, { synth, gain }] of offlineTrackSynths) {
         synth.dispose();
+        gain.dispose();
       }
 
       // Convert buffer to WAV blob

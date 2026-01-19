@@ -143,6 +143,7 @@ function Container({ sequence, isFirst }: ContainerProps) {
   const updatePattern = usePatternStore((state) => state.updatePattern);
   const removeFromSequence = usePatternStore((state) => state.removeFromSequence);
   const setSequenceChildren = usePatternStore((state) => state.setSequenceChildren);
+  const toggleChildEnabled = usePatternStore((state) => state.toggleChildEnabled);
   const addToSequence = usePatternStore((state) => state.addToSequence);
   const deletePattern = usePatternStore((state) => state.deletePattern);
   const getDependents = usePatternStore((state) => state.getDependents);
@@ -235,9 +236,9 @@ function Container({ sequence, isFirst }: ContainerProps) {
   const childBeatOffsets = useMemo(() => {
     const offsets: number[] = [];
     let acc = 0;
-    for (const childId of sequence.children) {
+    for (const child of sequence.children) {
       offsets.push(acc);
-      acc += patterns[childId]?.length ?? 0;
+      acc += patterns[child.patternId]?.length ?? 0;
     }
     return offsets;
   }, [sequence.children, patterns]);
@@ -260,9 +261,9 @@ function Container({ sequence, isFirst }: ContainerProps) {
       slotIdsRef.current = prevIds.slice(0, currentChildren.length);
     }
 
-    return currentChildren.map((childId, idx) => ({
+    return currentChildren.map((child, idx) => ({
       id: slotIdsRef.current[idx],
-      childId,
+      childId: child.patternId,
     }));
   }, [sequence.children]);
 
@@ -275,8 +276,13 @@ function Container({ sequence, isFirst }: ContainerProps) {
   // Handle reordering
   const handleReorder = useCallback((reorderedItems: ChildRef[]) => {
     slotIdsRef.current = reorderedItems.map(item => item.id);
-    setSequenceChildren(sequence.id, reorderedItems.map(item => item.childId));
-  }, [sequence.id, setSequenceChildren]);
+    // Map back to SequenceChild objects, preserving enabled state
+    const reorderedChildren = reorderedItems.map(item => {
+      const originalChild = sequence.children.find(c => c.patternId === item.childId);
+      return originalChild || { patternId: item.childId, enabled: true };
+    });
+    setSequenceChildren(sequence.id, reorderedChildren);
+  }, [sequence.id, sequence.children, setSequenceChildren]);
 
   // Handle native drops from palette
   const handleDrop = useCallback((e: React.DragEvent) => {
@@ -396,6 +402,7 @@ function Container({ sequence, isFirst }: ContainerProps) {
           renderItem={(item, index, isDragging) => {
             const pattern = patterns[item.childId];
             if (!pattern) return null;
+            const childEnabled = sequence.children[index]?.enabled ?? true;
 
             return (
               <div
@@ -417,6 +424,8 @@ function Container({ sequence, isFirst }: ContainerProps) {
                   patternStartBeat={childBeatOffsets[index]}
                   showLabel={false}
                   size="medium"
+                  enabled={childEnabled}
+                  onHitClick={() => toggleChildEnabled(sequence.id, index)}
                 />
               </div>
             );
@@ -483,7 +492,7 @@ export function MainCanvas() {
         <div className="h-full flex items-center justify-center">
           <div className="text-center" style={{ color: 'rgba(140, 160, 200, 0.5)' }}>
             <p className="text-lg mb-2">Primitives</p>
-            <p className="text-sm">These are the basic building blocks (Beat and Rest).</p>
+            <p className="text-sm">This is the basic building block (Hit).</p>
             <p className="text-sm mt-2">Go to Level 1 or higher to create patterns.</p>
           </div>
         </div>

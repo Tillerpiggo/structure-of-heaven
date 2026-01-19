@@ -4,33 +4,30 @@ import {
   Pattern,
   AtomPattern,
   SequencePattern,
+  SequenceChild,
   Level,
   ArrangementItem,
   TransportState,
   SelectionState,
   CompiledEvent,
-  AtomType,
+  TrackState,
   isCompoundPattern,
   isSequencePattern,
   isAtomPattern,
-  isBeatData,
 } from './types';
 
-// Default primitive IDs (Level 0)
-export const PRIMITIVE_BEAT_ID = 'primitive-beat';
-export const PRIMITIVE_REST_ID = 'primitive-rest';
+// Default primitive ID (Level 0)
+export const PRIMITIVE_HIT_ID = 'primitive-hit';
 
-// Create default primitive atoms
-function createPrimitiveAtom(id: string, name: string, atomType: AtomType, duration: number): AtomPattern {
+// Create default primitive atom
+function createPrimitiveAtom(id: string, name: string, duration: number): AtomPattern {
   return {
     id,
     name,
     level: 0,
     type: 'atom',
-    atomType,
-    atomData: atomType === 'beat'
-      ? { velocity: 1, duration }
-      : { duration },
+    atomType: 'hit',
+    atomData: { velocity: 1, duration },
     length: duration,
     position: 0,
   };
@@ -38,8 +35,7 @@ function createPrimitiveAtom(id: string, name: string, atomType: AtomType, durat
 
 // Default primitives at Level 0
 const defaultPrimitives: AtomPattern[] = [
-  createPrimitiveAtom(PRIMITIVE_BEAT_ID, 'Beat', 'beat', 1),
-  createPrimitiveAtom(PRIMITIVE_REST_ID, 'Rest', 'rest', 1),
+  createPrimitiveAtom(PRIMITIVE_HIT_ID, 'Hit', 1),
 ];
 
 // Default Level 0
@@ -50,11 +46,27 @@ const primitivesLevel: Level = {
   isEditable: false,
 };
 
+// Default track names (matching TRACK_INSTRUMENTS in audioEngine.ts)
+const DEFAULT_TRACK_NAMES = ['Kick', 'Snare', 'HiHat', 'Tom', 'Clap', 'Rim', 'Cowbell', 'Cymbal'];
+
+// Create default tracks
+function createDefaultTracks(): TrackState[] {
+  return DEFAULT_TRACK_NAMES.map((name, index) => ({
+    id: `track-${index}`,
+    name,
+    muted: false,
+    solo: false,
+    volume: 1,
+    selected: false,
+  }));
+}
+
 interface PatternStore {
   // Data
   patterns: Record<string, Pattern>;
   levels: Level[];
   arrangement: ArrangementItem[];
+  tracks: TrackState[];
 
   // Transport
   transport: TransportState;
@@ -75,7 +87,6 @@ interface PatternStore {
   // Actions - Patterns
   createAtomPattern: (
     levelNumber: number,
-    atomType: AtomType,
     name: string,
     data: Partial<{ velocity: number; duration: number; position: number }>
   ) => string;
@@ -88,7 +99,8 @@ interface PatternStore {
   addToSequence: (sequenceId: string, patternId: string, index?: number) => void;
   removeFromSequence: (sequenceId: string, index: number) => void;
   reorderSequence: (sequenceId: string, fromIndex: number, toIndex: number) => void;
-  setSequenceChildren: (sequenceId: string, children: string[]) => void;
+  setSequenceChildren: (sequenceId: string, children: SequenceChild[]) => void;
+  toggleChildEnabled: (sequenceId: string, index: number) => void;
 
   // Actions - Arrangement
   addToArrangement: (patternId: string, startBeat: number, duration?: number, track?: number) => string;
@@ -103,6 +115,14 @@ interface PatternStore {
 
   // Actions - Focus
   setFocusedArea: (area: 'canvas' | 'arrangement') => void;
+
+  // Actions - Tracks
+  setTrackMuted: (trackIndex: number, muted: boolean) => void;
+  setTrackSolo: (trackIndex: number, solo: boolean) => void;
+  setTrackVolume: (trackIndex: number, volume: number) => void;
+  setTrackSelected: (trackIndex: number) => void;
+  ensureTrackCount: (count: number) => void;
+  getEffectiveTrackStates: () => { muted: boolean; volume: number }[];
 
   // Computed
   getPatternsForLevel: (levelNumber: number) => Pattern[];
@@ -122,6 +142,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
   patterns: Object.fromEntries(defaultPrimitives.map(p => [p.id, p])),
   levels: [primitivesLevel],
   arrangement: [],
+  tracks: createDefaultTracks(),
 
   transport: {
     isPlaying: false,
@@ -179,22 +200,18 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
   },
 
   // Pattern actions
-  createAtomPattern: (levelNumber, atomType, name, data) => {
+  createAtomPattern: (levelNumber, name, data) => {
     const id = uuidv4();
     const duration = data.duration ?? 1;
     const position = data.position ?? 0;
-
-    const atomData = atomType === 'beat'
-      ? { velocity: data.velocity ?? 1, duration }
-      : { duration };
 
     const pattern: AtomPattern = {
       id,
       name,
       level: levelNumber,
       type: 'atom',
-      atomType,
-      atomData,
+      atomType: 'hit',
+      atomData: { velocity: data.velocity ?? 1, duration },
       length: duration,
       position,
     };
@@ -295,16 +312,17 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
       return;
     }
 
+    const newChild: SequenceChild = { patternId, enabled: true };
     const newChildren = [...sequence.children];
     if (index !== undefined && index >= 0 && index <= newChildren.length) {
-      newChildren.splice(index, 0, patternId);
+      newChildren.splice(index, 0, newChild);
     } else {
-      newChildren.push(patternId);
+      newChildren.push(newChild);
     }
 
     // Recalculate length (sum of all children)
-    const newLength = newChildren.reduce((sum, id) => {
-      const p = patterns[id];
+    const newLength = newChildren.reduce((sum, child) => {
+      const p = patterns[child.patternId];
       return sum + (p?.length || 0);
     }, 0);
 
@@ -332,8 +350,8 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     const newChildren = sequence.children.filter((_, i) => i !== index);
 
     // Recalculate length
-    const newLength = newChildren.reduce((sum, id) => {
-      const p = patterns[id];
+    const newLength = newChildren.reduce((sum, child) => {
+      const p = patterns[child.patternId];
       return sum + (p?.length || 0);
     }, 0);
 
@@ -382,9 +400,41 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
 
     if (!sequence || !isSequencePattern(sequence)) return;
 
+    // Recalculate length
+    const newLength = children.reduce((sum, child) => {
+      const p = patterns[child.patternId];
+      return sum + (p?.length || 0);
+    }, 0);
+
     const updatedSequence: SequencePattern = {
       ...sequence,
       children,
+      length: newLength,
+    };
+
+    set({
+      patterns: { ...patterns, [sequenceId]: updatedSequence },
+    });
+
+    get().invalidateCache(sequenceId);
+  },
+
+  toggleChildEnabled: (sequenceId, index) => {
+    const { patterns } = get();
+    const sequence = patterns[sequenceId];
+
+    if (!sequence || !isSequencePattern(sequence)) return;
+    if (index < 0 || index >= sequence.children.length) return;
+
+    const newChildren = [...sequence.children];
+    newChildren[index] = {
+      ...newChildren[index],
+      enabled: !newChildren[index].enabled,
+    };
+
+    const updatedSequence: SequencePattern = {
+      ...sequence,
+      children: newChildren,
     };
 
     set({
@@ -461,6 +511,72 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     });
   },
 
+  // Track actions
+  setTrackMuted: (trackIndex, muted) => {
+    const { tracks } = get();
+    if (trackIndex < 0 || trackIndex >= tracks.length) return;
+
+    const newTracks = [...tracks];
+    newTracks[trackIndex] = { ...newTracks[trackIndex], muted };
+    set({ tracks: newTracks });
+  },
+
+  setTrackSolo: (trackIndex, solo) => {
+    const { tracks } = get();
+    if (trackIndex < 0 || trackIndex >= tracks.length) return;
+
+    const newTracks = [...tracks];
+    newTracks[trackIndex] = { ...newTracks[trackIndex], solo };
+    set({ tracks: newTracks });
+  },
+
+  setTrackVolume: (trackIndex, volume) => {
+    const { tracks } = get();
+    if (trackIndex < 0 || trackIndex >= tracks.length) return;
+
+    const newTracks = [...tracks];
+    newTracks[trackIndex] = { ...newTracks[trackIndex], volume: Math.max(0, Math.min(1, volume)) };
+    set({ tracks: newTracks });
+  },
+
+  setTrackSelected: (trackIndex) => {
+    const { tracks } = get();
+    const newTracks = tracks.map((track, i) => ({
+      ...track,
+      selected: i === trackIndex,
+    }));
+    set({ tracks: newTracks });
+  },
+
+  ensureTrackCount: (count) => {
+    const { tracks } = get();
+    if (count <= tracks.length) return;
+
+    const newTracks = [...tracks];
+    for (let i = tracks.length; i < count; i++) {
+      const name = DEFAULT_TRACK_NAMES[i % DEFAULT_TRACK_NAMES.length];
+      newTracks.push({
+        id: `track-${i}`,
+        name: i < DEFAULT_TRACK_NAMES.length ? name : `${name} ${Math.floor(i / DEFAULT_TRACK_NAMES.length) + 1}`,
+        muted: false,
+        solo: false,
+        volume: 1,
+        selected: false,
+      });
+    }
+    set({ tracks: newTracks });
+  },
+
+  getEffectiveTrackStates: () => {
+    const { tracks } = get();
+    const anySoloed = tracks.some(t => t.solo);
+
+    return tracks.map(track => ({
+      muted: anySoloed ? !track.solo : track.muted,
+      volume: track.volume,
+    }));
+  },
+
   // Computed getters
   getPatternsForLevel: (levelNumber) => {
     return Object.values(get().patterns).filter(p => p.level === levelNumber);
@@ -476,12 +592,13 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     );
   },
 
-  compilePattern: (patternId) => {
+  compilePattern: (patternId, enabled: boolean = true) => {
     const { patterns, compiledCache } = get();
 
-    // Check cache
-    if (compiledCache[patternId]) {
-      return compiledCache[patternId];
+    // Check cache (only for enabled patterns at top level)
+    const cacheKey = patternId;
+    if (enabled && compiledCache[cacheKey]) {
+      return compiledCache[cacheKey];
     }
 
     const pattern = patterns[patternId];
@@ -490,8 +607,8 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     let events: CompiledEvent[] = [];
 
     if (isAtomPattern(pattern)) {
-      // Compile atom - only beats produce events, rests are silent
-      if (pattern.atomType === 'beat' && isBeatData(pattern.atomData)) {
+      // Compile atom - only produce events if enabled
+      if (enabled) {
         events = [{
           time: pattern.position * pattern.length,
           type: 'beat',
@@ -502,15 +619,19 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
           },
         }];
       }
-      // Rest atoms produce no events
+      // Disabled atoms produce no events (but still occupy time)
     } else if (isSequencePattern(pattern)) {
       // Compile sequence - concatenate all children sequentially
       let offset = 0;
-      for (const childId of pattern.children) {
-        const child = patterns[childId];
-        if (!child) continue;
+      for (const child of pattern.children) {
+        const childPattern = patterns[child.patternId];
+        if (!childPattern) continue;
 
-        const childEvents = get().compilePattern(childId);
+        // Pass enabled state to child compilation
+        const childEvents = (get().compilePattern as (id: string, enabled?: boolean) => CompiledEvent[])(
+          child.patternId,
+          child.enabled
+        );
         // Offset each event by current position
         for (const event of childEvents) {
           events.push({
@@ -518,7 +639,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
             time: event.time + offset,
           });
         }
-        offset += child.length;
+        offset += childPattern.length;
       }
     }
     // Note: CompoundPattern compilation removed - simplified model uses only sequences
@@ -527,14 +648,17 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     events.sort((a, b) => a.time - b.time);
 
     // Cache result - use queueMicrotask to avoid setState during render
-    queueMicrotask(() => {
-      const currentCache = get().compiledCache;
-      if (!currentCache[patternId]) {
-        set({
-          compiledCache: { ...currentCache, [patternId]: events },
-        });
-      }
-    });
+    // Only cache if enabled (top-level pattern)
+    if (enabled) {
+      queueMicrotask(() => {
+        const currentCache = get().compiledCache;
+        if (!currentCache[cacheKey]) {
+          set({
+            compiledCache: { ...currentCache, [cacheKey]: events },
+          });
+        }
+      });
+    }
 
     return events;
   },
@@ -621,9 +745,9 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     // Build reverse dependency graph (pattern -> patterns that depend on it)
     for (const pattern of Object.values(patterns)) {
       if (isSequencePattern(pattern)) {
-        for (const childId of pattern.children) {
-          if (graph[childId]) {
-            graph[childId].add(pattern.id);
+        for (const child of pattern.children) {
+          if (graph[child.patternId]) {
+            graph[child.patternId].add(pattern.id);
           }
         }
       } else if (isCompoundPattern(pattern)) {

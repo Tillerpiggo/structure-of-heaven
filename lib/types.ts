@@ -1,18 +1,20 @@
 // Core types for Pattern Music
 
-export type AtomType = 'beat' | 'rest';
+export type AtomType = 'hit';
 
 // Atom-specific data types
-export interface BeatData {
+export interface HitData {
   velocity: number; // 0-1
   duration: number; // in beats
 }
 
-export interface RestData {
-  duration: number; // in beats
-}
+export type AtomData = HitData;
 
-export type AtomData = BeatData | RestData;
+// Sequence child - stores patternId and enabled state per instance
+export interface SequenceChild {
+  patternId: string;
+  enabled: boolean;
+}
 
 // Base pattern interface
 export interface BasePattern {
@@ -33,7 +35,7 @@ export interface AtomPattern extends BasePattern {
 // Sequence pattern - ordered list of pattern references (sequential composition)
 export interface SequencePattern extends BasePattern {
   type: 'sequence';
-  children: string[]; // Pattern IDs in order
+  children: SequenceChild[]; // Pattern refs with enabled state
 }
 
 // Legacy compound pattern - for backwards compatibility
@@ -89,6 +91,16 @@ export interface SelectionState {
   focusedArea: 'canvas' | 'arrangement';
 }
 
+// Track state for mute/solo/volume control
+export interface TrackState {
+  id: string;
+  name: string;
+  muted: boolean;
+  solo: boolean;
+  volume: number;  // 0-1
+  selected: boolean;
+}
+
 // Helper type guards
 export function isAtomPattern(pattern: Pattern): pattern is AtomPattern {
   return pattern.type === 'atom';
@@ -100,12 +112,4 @@ export function isSequencePattern(pattern: Pattern): pattern is SequencePattern 
 
 export function isCompoundPattern(pattern: Pattern): pattern is CompoundPattern {
   return pattern.type === 'compound';
-}
-
-export function isBeatData(data: AtomData): data is BeatData {
-  return 'velocity' in data && 'duration' in data;
-}
-
-export function isRestData(data: AtomData): data is RestData {
-  return 'duration' in data && !('velocity' in data);
 }

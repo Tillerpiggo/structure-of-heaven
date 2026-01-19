@@ -1,33 +1,34 @@
-import { Pattern, isAtomPattern, isSequencePattern } from './types';
+import { Pattern, SequenceChild, isAtomPattern, isSequencePattern } from './types';
 
-// Represents a single beat or rest atom for visualization
+// Represents a single hit for visualization
 export interface FlatAtom {
-  atomType: 'beat' | 'rest';
+  enabled: boolean;
   length: number;
 }
 
 /**
  * Flattens a pattern into a sequence of atoms for visualization.
- * For primitive patterns (Beat, Rest), returns a single atom.
- * For sequence patterns, recursively flattens all children.
+ * For primitive patterns (Hit), returns a single atom (enabled by default).
+ * For sequence patterns, recursively flattens all children with their enabled state.
  */
 export function flattenPattern(
   pattern: Pattern,
-  patterns: Record<string, Pattern>
+  patterns: Record<string, Pattern>,
+  enabled: boolean = true // enabled state from parent sequence
 ): FlatAtom[] {
   if (isAtomPattern(pattern)) {
     return [{
-      atomType: pattern.atomType as 'beat' | 'rest',
+      enabled,
       length: pattern.length
     }];
   }
 
   if (isSequencePattern(pattern)) {
     const result: FlatAtom[] = [];
-    for (const childId of pattern.children) {
-      const child = patterns[childId];
-      if (child) {
-        result.push(...flattenPattern(child, patterns));
+    for (const child of pattern.children) {
+      const childPattern = patterns[child.patternId];
+      if (childPattern) {
+        result.push(...flattenPattern(childPattern, patterns, child.enabled));
       }
     }
     return result;

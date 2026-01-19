@@ -1,8 +1,27 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #0f1520;
+  --foreground: #e8eaf0;
+
+  /* Base app colors */
+  --app-bg-primary: #0f1520;
+  --app-bg-secondary: #151c2a;
+  --app-bg-tertiary: #1a2332;
+  --app-border: rgba(100, 130, 180, 0.15);
+  --app-border-hover: rgba(100, 130, 180, 0.25);
+
+  /* Level color placeholders - updated by JS */
+  --level-primary: hsl(220, 85%, 55%);
+  --level-primary-hover: hsl(220, 85%, 63%);
+  --level-bg-tint: hsla(220, 85%, 55%, 0.12);
+  --level-bg-tint-hover: hsla(220, 85%, 55%, 0.2);
+  --level-border: hsla(220, 85%, 55%, 0.4);
+  --level-border-selected: hsl(220, 85%, 55%);
+  --level-text: hsl(220, 65%, 90%);
+  --level-text-muted: hsl(220, 55%, 70%);
+  --level-beat-active: hsl(220, 90%, 75%);
+  --level-beat-base: hsl(220, 75%, 50%);
 }
 
 @theme inline {
@@ -14,8 +33,8 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --background: #0f1520;
+    --foreground: #e8eaf0;
   }
 }
 
@@ -23,4 +42,70 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
+}
+
+/* Subtle glow pulse for playing indicators */
+@keyframes glow-pulse {
+  0%, 100% {
+    opacity: 0.6;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.glow-pulse {
+  animation: glow-pulse 1s ease-in-out infinite;
+}
+
+/* Playing container pulse animation */
+@keyframes container-pulse {
+  0%, 100% {
+    box-shadow: 0 0 40px -5px var(--glow-color, hsl(220, 85%, 55%)),
+                inset 0 0 30px -15px var(--glow-color, hsl(220, 85%, 55%));
+  }
+  50% {
+    box-shadow: 0 0 50px -2px var(--glow-color, hsl(220, 85%, 55%)),
+                inset 0 0 40px -10px var(--glow-color, hsl(220, 85%, 55%));
+  }
+}
+
+.playing-container {
+  animation: container-pulse 1.5s ease-in-out infinite;
+}
+
+/* Smooth color transition for level changes */
+.level-transition {
+  transition: background-color 400ms ease, border-color 400ms ease, color 200ms ease;
+}
+
+/* Custom scrollbar for dark theme */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(20, 30, 50, 0.3);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 140, 200, 0.3);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 140, 200, 0.5);
+}
+
+/* Focus styles for accessibility */
+*:focus-visible {
+  outline: 2px solid var(--level-primary);
+  outline-offset: 2px;
+}
+
+/* Button hover glow effect */
+.btn-glow:hover {
+  box-shadow: 0 0 20px -4px var(--level-primary);
 }

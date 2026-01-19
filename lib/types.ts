@@ -60,12 +60,14 @@ export interface ArrangementItem {
   patternId: string;
   startBeat: number; // absolute beat position
   duration: number; // in beats (can be longer than pattern.length for looping)
+  track: number; // track index (0-based)
 }
 
 // Compiled event - the result of flattening a pattern for playback
 export interface CompiledEvent {
   time: number; // absolute time in beats
   type: 'beat';
+  track: number; // track index for instrument selection
   data: {
     velocity: number;
     duration: number;

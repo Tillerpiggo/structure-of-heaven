@@ -2,19 +2,17 @@
 
 import { usePatternStore } from '@/lib/store';
 import { isAtomPattern, isSequencePattern, Pattern } from '@/lib/types';
-import { useMemo, useCallback, useState } from 'react';
+import { useMemo } from 'react';
 import { PatternBlock } from './PatternBlock';
-import { audioEngine } from '@/lib/audioEngine';
+import { getLevelColors } from '@/lib/levelColors';
 
 // Draggable palette item using native drag
 function PaletteItem({
   pattern,
   patterns,
-  onPlay,
 }: {
   pattern: Pattern;
   patterns: Record<string, Pattern>;
-  onPlay: (patternId: string) => void;
 }) {
   const handleDragStart = (e: React.DragEvent) => {
     e.dataTransfer.setData('patternId', pattern.id);
@@ -25,25 +23,34 @@ function PaletteItem({
     <div
       draggable
       onDragStart={handleDragStart}
-      className="cursor-grab active:cursor-grabbing w-fit"
+      className="cursor-grab active:cursor-grabbing w-fit transition-transform duration-150 hover:scale-[1.02]"
     >
       <PatternBlock
         pattern={pattern}
         patterns={patterns}
         showLabel={true}
         size="small"
-        onPlay={() => onPlay(pattern.id)}
       />
     </div>
   );
 }
 
 // Section header in the palette
-function SectionHeader({ title }: { title: string }) {
+function SectionHeader({ title, levelNumber }: { title: string; levelNumber?: number }) {
+  const colors = getLevelColors(levelNumber ?? 0);
+
   return (
     <div className="flex items-center gap-2 mb-2 mt-4 first:mt-0">
-      <span className="text-xs font-medium text-zinc-400">{title}</span>
-      <div className="flex-1 h-px bg-zinc-700" />
+      <span
+        className="text-xs font-medium"
+        style={{ color: levelNumber !== undefined ? colors.textMuted : 'rgba(140, 160, 200, 0.5)' }}
+      >
+        {title}
+      </span>
+      <div
+        className="flex-1 h-px"
+        style={{ background: levelNumber !== undefined ? colors.border : 'rgba(100, 140, 200, 0.15)' }}
+      />
     </div>
   );
 }
@@ -52,33 +59,8 @@ export function DetailPanel() {
   const selection = usePatternStore((state) => state.selection);
   const patterns = usePatternStore((state) => state.patterns);
   const levels = usePatternStore((state) => state.levels);
-  const transport = usePatternStore((state) => state.transport);
-  const compilePattern = usePatternStore((state) => state.compilePattern);
-  const setPlaying = usePatternStore((state) => state.setPlaying);
-  const setCurrentBeat = usePatternStore((state) => state.setCurrentBeat);
-
-  const [audioInitialized, setAudioInitialized] = useState(false);
 
   const selectedLevel = levels.find((l) => l.id === selection.selectedLevelId);
-
-  // Play a specific pattern
-  const handlePlayPattern = useCallback(async (patternId: string) => {
-    // Initialize audio if needed
-    if (!audioInitialized) {
-      await audioEngine.initialize();
-      audioEngine.setBpm(transport.bpm);
-      audioEngine.setCurrentBeatCallback(setCurrentBeat);
-      setAudioInitialized(true);
-    }
-
-    const pattern = patterns[patternId];
-    if (!pattern) return;
-
-    const events = compilePattern(patternId);
-    audioEngine.scheduleEvents(events, pattern.length, true);
-    audioEngine.play();
-    setPlaying(true);
-  }, [audioInitialized, transport.bpm, patterns, compilePattern, setPlaying, setCurrentBeat]);
 
   // Get patterns from lower levels, grouped by level (highest first), then primitives at bottom
   const groupedPatterns = useMemo(() => {
@@ -109,22 +91,18 @@ export function DetailPanel() {
     return { levels: levelGroups, primitives };
   }, [selectedLevel, patterns, levels]);
 
-  // Flatten all patterns for the droppable
-  const allPalettePatterns = useMemo(() => {
-    const result: Pattern[] = [];
-    for (const group of groupedPatterns.levels) {
-      result.push(...group.patterns);
-    }
-    result.push(...groupedPatterns.primitives);
-    return result;
-  }, [groupedPatterns]);
-
   // If no level selected or viewing level 0
   if (!selectedLevel || selectedLevel.number === 0) {
     return (
-      <div className="w-64 bg-zinc-900 border-l border-zinc-700 p-4">
-        <div className="h-full flex items-center justify-center text-zinc-500 text-sm text-center">
-          <div>
+      <div
+        className="w-64 p-4"
+        style={{
+          background: 'linear-gradient(to bottom, #141b29, #121925)',
+          borderLeft: '1px solid rgba(100, 140, 200, 0.1)',
+        }}
+      >
+        <div className="h-full flex items-center justify-center text-sm text-center">
+          <div style={{ color: 'rgba(140, 160, 200, 0.5)' }}>
             <p className="mb-2">Pattern Palette</p>
             <p className="text-xs">Select a level to see available patterns</p>
           </div>
@@ -136,17 +114,23 @@ export function DetailPanel() {
   const hasPatterns = groupedPatterns.levels.length > 0 || groupedPatterns.primitives.length > 0;
 
   return (
-    <div className="w-64 bg-zinc-900 border-l border-zinc-700 flex flex-col">
-      <div className="p-4 border-b border-zinc-700">
-        <h3 className="text-sm font-medium text-zinc-300">Pattern Palette</h3>
-        <p className="text-xs text-zinc-500 mt-1">
+    <div
+      className="w-64 flex flex-col"
+      style={{
+        background: 'linear-gradient(to bottom, #0a0f18, #080c14)',
+        borderLeft: '1px solid rgba(100, 140, 200, 0.1)',
+      }}
+    >
+      <div className="p-4" style={{ borderBottom: '1px solid rgba(100, 140, 200, 0.1)' }}>
+        <h3 className="text-sm font-medium" style={{ color: 'rgba(200, 215, 240, 0.9)' }}>Pattern Palette</h3>
+        <p className="text-xs mt-1" style={{ color: 'rgba(140, 160, 200, 0.5)' }}>
           Drag patterns into containers
         </p>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4">
         {!hasPatterns ? (
-          <div className="text-center text-zinc-500 text-xs py-8">
+          <div className="text-center text-xs py-8" style={{ color: 'rgba(140, 160, 200, 0.4)' }}>
             <p className="mb-2">No patterns available</p>
             <p>Primitives will appear here</p>
           </div>
@@ -155,10 +139,10 @@ export function DetailPanel() {
             {/* User-created patterns from lower levels (descending order) */}
             {groupedPatterns.levels.map(({ levelNumber, levelName, patterns: levelPatterns }) => (
               <div key={levelNumber}>
-                <SectionHeader title={levelName} />
+                <SectionHeader title={levelName} levelNumber={levelNumber} />
                 <div className="flex flex-col gap-2">
                   {levelPatterns.map((pattern) => (
-                    <PaletteItem key={pattern.id} pattern={pattern} patterns={patterns} onPlay={handlePlayPattern} />
+                    <PaletteItem key={pattern.id} pattern={pattern} patterns={patterns} />
                   ))}
                 </div>
               </div>
@@ -167,10 +151,10 @@ export function DetailPanel() {
             {/* Primitives section at bottom */}
             {groupedPatterns.primitives.length > 0 && (
               <div>
-                <SectionHeader title="Primitives" />
+                <SectionHeader title="Primitives" levelNumber={0} />
                 <div className="flex flex-col gap-2">
                   {groupedPatterns.primitives.map((pattern) => (
-                    <PaletteItem key={pattern.id} pattern={pattern} patterns={patterns} onPlay={handlePlayPattern} />
+                    <PaletteItem key={pattern.id} pattern={pattern} patterns={patterns} />
                   ))}
                 </div>
               </div>
@@ -180,8 +164,8 @@ export function DetailPanel() {
       </div>
 
       {/* Help text at bottom */}
-      <div className="p-4 border-t border-zinc-700 bg-zinc-800/30">
-        <p className="text-xs text-zinc-500">
+      <div className="p-4" style={{ borderTop: '1px solid rgba(100, 140, 200, 0.08)', background: 'rgba(20, 30, 50, 0.2)' }}>
+        <p className="text-xs" style={{ color: 'rgba(140, 160, 200, 0.4)' }}>
           Drag patterns into the containers on the left to build sequences.
         </p>
       </div>

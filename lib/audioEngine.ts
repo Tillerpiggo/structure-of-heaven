@@ -1,9 +1,133 @@
 import * as Tone from 'tone';
 import { CompiledEvent } from './types';
 
+// Instrument definitions for different tracks
+type InstrumentType = 'kick' | 'snare' | 'hihat' | 'tom' | 'clap' | 'rim' | 'cowbell' | 'cymbal';
+
+interface InstrumentConfig {
+  type: InstrumentType;
+  note: string;
+  synth: () => Tone.MembraneSynth | Tone.MetalSynth | Tone.NoiseSynth;
+}
+
+// Map track indices to instrument types (cycles through for many tracks)
+const TRACK_INSTRUMENTS: InstrumentType[] = ['kick', 'snare', 'hihat', 'tom', 'clap', 'rim', 'cowbell', 'cymbal'];
+
+// Instrument configurations
+const INSTRUMENT_CONFIGS: Record<InstrumentType, { note: string; create: () => Tone.MembraneSynth | Tone.MetalSynth | Tone.NoiseSynth }> = {
+  kick: {
+    note: 'C2',
+    create: () => new Tone.MembraneSynth({
+      pitchDecay: 0.05,
+      octaves: 4,
+      oscillator: { type: 'sine' },
+      envelope: {
+        attack: 0.001,
+        decay: 0.4,
+        sustain: 0,
+        release: 0.4,
+      },
+    }),
+  },
+  snare: {
+    note: 'D2',
+    create: () => new Tone.NoiseSynth({
+      noise: { type: 'white' },
+      envelope: {
+        attack: 0.001,
+        decay: 0.2,
+        sustain: 0,
+        release: 0.1,
+      },
+    }) as unknown as Tone.NoiseSynth,
+  },
+  hihat: {
+    note: 'F#5',
+    create: () => new Tone.MetalSynth({
+      envelope: {
+        attack: 0.001,
+        decay: 0.1,
+        release: 0.01,
+      },
+      harmonicity: 5.1,
+      modulationIndex: 32,
+      resonance: 4000,
+      octaves: 1.5,
+    }),
+  },
+  tom: {
+    note: 'G2',
+    create: () => new Tone.MembraneSynth({
+      pitchDecay: 0.08,
+      octaves: 3,
+      oscillator: { type: 'sine' },
+      envelope: {
+        attack: 0.001,
+        decay: 0.3,
+        sustain: 0,
+        release: 0.3,
+      },
+    }),
+  },
+  clap: {
+    note: 'E2',
+    create: () => new Tone.NoiseSynth({
+      noise: { type: 'pink' },
+      envelope: {
+        attack: 0.005,
+        decay: 0.15,
+        sustain: 0,
+        release: 0.1,
+      },
+    }) as unknown as Tone.NoiseSynth,
+  },
+  rim: {
+    note: 'C#5',
+    create: () => new Tone.MetalSynth({
+      envelope: {
+        attack: 0.001,
+        decay: 0.05,
+        release: 0.01,
+      },
+      harmonicity: 3.1,
+      modulationIndex: 16,
+      resonance: 5000,
+      octaves: 1,
+    }),
+  },
+  cowbell: {
+    note: 'G#4',
+    create: () => new Tone.MetalSynth({
+      envelope: {
+        attack: 0.001,
+        decay: 0.4,
+        release: 0.1,
+      },
+      harmonicity: 2,
+      modulationIndex: 8,
+      resonance: 2000,
+      octaves: 0.5,
+    }),
+  },
+  cymbal: {
+    note: 'A#4',
+    create: () => new Tone.MetalSynth({
+      envelope: {
+        attack: 0.001,
+        decay: 1.0,
+        release: 0.5,
+      },
+      harmonicity: 5.1,
+      modulationIndex: 40,
+      resonance: 6000,
+      octaves: 2,
+    }),
+  },
+};
+
 class AudioEngine {
   private synth: Tone.PolySynth | null = null;
-  private drumSynth: Tone.MembraneSynth | null = null;
+  private trackSynths: Map<number, { synth: Tone.MembraneSynth | Tone.MetalSynth | Tone.NoiseSynth; type: InstrumentType }> = new Map();
   private isInitialized = false;
   private scheduledEvents: number[] = [];
   private currentBeatCallback: ((beat: number) => void) | null = null;
@@ -27,22 +151,26 @@ class AudioEngine {
       },
     }).toDestination();
 
-    // Create a membrane synth for drum hits
-    this.drumSynth = new Tone.MembraneSynth({
-      pitchDecay: 0.05,
-      octaves: 4,
-      oscillator: {
-        type: 'sine',
-      },
-      envelope: {
-        attack: 0.001,
-        decay: 0.4,
-        sustain: 0,
-        release: 0.4,
-      },
-    }).toDestination();
-
     this.isInitialized = true;
+  }
+
+  // Get or create a synth for a specific track
+  private getTrackSynth(trackIndex: number): { synth: Tone.MembraneSynth | Tone.MetalSynth | Tone.NoiseSynth; type: InstrumentType } {
+    if (this.trackSynths.has(trackIndex)) {
+      return this.trackSynths.get(trackIndex)!;
+    }
+
+    // Determine instrument type based on track index (cycles through available instruments)
+    const instrumentType = TRACK_INSTRUMENTS[trackIndex % TRACK_INSTRUMENTS.length];
+    const config = INSTRUMENT_CONFIGS[instrumentType];
+
+    const synth = config.create();
+    synth.toDestination();
+
+    const entry = { synth, type: instrumentType };
+    this.trackSynths.set(trackIndex, entry);
+
+    return entry;
   }
 
   setBpm(bpm: number) {
@@ -88,14 +216,36 @@ class AudioEngine {
       transport.loop = false;
     }
 
+    // Group events by track and time to handle simultaneous events
+    const eventsByTrackAndTime = new Map<string, CompiledEvent[]>();
+
+    for (const event of events) {
+      const key = `${event.track}-${event.time}`;
+      if (!eventsByTrackAndTime.has(key)) {
+        eventsByTrackAndTime.set(key, []);
+      }
+      eventsByTrackAndTime.get(key)!.push(event);
+    }
+
+    // Schedule events - each track has its own synth, so same-time events on different tracks are fine
     for (const event of events) {
       // Convert beat position to Tone.js time format
       const timeInBars = `0:0:${event.time * 4}`; // Assuming 4 subdivisions per beat
+      const trackIndex = event.track ?? 0;
 
       if (event.type === 'beat') {
+        const { synth, type } = this.getTrackSynth(trackIndex);
+        const config = INSTRUMENT_CONFIGS[type];
+
         const eventId = transport.schedule((time) => {
-          if (this.drumSynth) {
-            this.drumSynth.triggerAttackRelease('C2', event.data.duration, time, event.data.velocity);
+          // Handle different synth types
+          if (synth instanceof Tone.NoiseSynth) {
+            synth.triggerAttackRelease(event.data.duration, time);
+          } else if (synth instanceof Tone.MetalSynth) {
+            synth.triggerAttackRelease(config.note, event.data.duration, time, event.data.velocity);
+          } else {
+            // MembraneSynth
+            synth.triggerAttackRelease(config.note, event.data.duration, time, event.data.velocity);
           }
         }, timeInBars);
         this.scheduledEvents.push(eventId);
@@ -135,13 +285,19 @@ class AudioEngine {
     this.scheduledEvents = [];
   }
 
+  private disposeTrackSynths() {
+    for (const [_, { synth }] of this.trackSynths) {
+      synth.dispose();
+    }
+    this.trackSynths.clear();
+  }
+
   dispose() {
     this.stop();
     this.clearScheduledEvents();
     this.synth?.dispose();
-    this.drumSynth?.dispose();
+    this.disposeTrackSynths();
     this.synth = null;
-    this.drumSynth = null;
     this.isInitialized = false;
     this.stopBeatTracking();
   }
@@ -154,46 +310,64 @@ class AudioEngine {
   ): Promise<Blob> {
     const durationInSeconds = (durationInBeats / bpm) * 60 + 2; // Add 2 seconds for tail
 
-    // Create offline context
-    const offlineSynth = new Tone.PolySynth(Tone.Synth, {
-      oscillator: { type: 'sawtooth' },
-      envelope: {
-        attack: 0.01,
-        decay: 0.1,
-        sustain: 0.3,
-        release: 0.3,
-      },
-    });
+    // Create offline synths for each track
+    const offlineTrackSynths = new Map<number, { synth: Tone.MembraneSynth | Tone.MetalSynth | Tone.NoiseSynth; type: InstrumentType }>();
 
-    const offlineDrum = new Tone.MembraneSynth({
-      pitchDecay: 0.05,
-      octaves: 4,
-      oscillator: { type: 'sine' },
-      envelope: {
-        attack: 0.001,
-        decay: 0.4,
-        sustain: 0,
-        release: 0.4,
-      },
-    });
+    const getOfflineTrackSynth = (trackIndex: number) => {
+      if (offlineTrackSynths.has(trackIndex)) {
+        return offlineTrackSynths.get(trackIndex)!;
+      }
+
+      const instrumentType = TRACK_INSTRUMENTS[trackIndex % TRACK_INSTRUMENTS.length];
+      const config = INSTRUMENT_CONFIGS[instrumentType];
+      const synth = config.create();
+
+      const entry = { synth, type: instrumentType };
+      offlineTrackSynths.set(trackIndex, entry);
+
+      return entry;
+    };
+
+    // Pre-create synths for all tracks in the events
+    const trackIndices = new Set(events.map(e => e.track ?? 0));
+    for (const trackIndex of trackIndices) {
+      getOfflineTrackSynth(trackIndex);
+    }
 
     return Tone.Offline(({ transport }) => {
-      offlineSynth.toDestination();
-      offlineDrum.toDestination();
+      // Connect all synths to destination
+      for (const [_, { synth }] of offlineTrackSynths) {
+        synth.toDestination();
+      }
 
       transport.bpm.value = bpm;
 
       // Schedule all events
       for (const event of events) {
         const timeInSeconds = (event.time / bpm) * 60;
+        const trackIndex = event.track ?? 0;
 
         if (event.type === 'beat') {
-          offlineDrum.triggerAttackRelease('C2', event.data.duration, timeInSeconds, event.data.velocity);
+          const { synth, type } = getOfflineTrackSynth(trackIndex);
+          const config = INSTRUMENT_CONFIGS[type];
+
+          if (synth instanceof Tone.NoiseSynth) {
+            synth.triggerAttackRelease(event.data.duration, timeInSeconds);
+          } else if (synth instanceof Tone.MetalSynth) {
+            synth.triggerAttackRelease(config.note, event.data.duration, timeInSeconds, event.data.velocity);
+          } else {
+            synth.triggerAttackRelease(config.note, event.data.duration, timeInSeconds, event.data.velocity);
+          }
         }
       }
 
       transport.start();
     }, durationInSeconds).then((buffer) => {
+      // Dispose offline synths
+      for (const [_, { synth }] of offlineTrackSynths) {
+        synth.dispose();
+      }
+
       // Convert buffer to WAV blob
       const wav = bufferToWave(buffer);
       return new Blob([wav], { type: 'audio/wav' });

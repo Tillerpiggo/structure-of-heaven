@@ -5,69 +5,85 @@ import { isSequencePattern, SequencePattern } from '@/lib/types';
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { HorizontalDragList } from './dnd';
 import { PatternBlock } from './PatternBlock';
-import { Play } from 'lucide-react';
+import { Play, Pause } from 'lucide-react';
 import { audioEngine } from '@/lib/audioEngine';
+import { getLevelColors } from '@/lib/levelColors';
 
 interface ChildRef {
   id: string;
   childId: string;
 }
 
-// Rename dialog component
-interface RenameDialogProps {
-  currentName: string;
+// Inline editable name component
+interface InlineEditableNameProps {
+  name: string;
   onSave: (name: string) => void;
-  onClose: () => void;
+  isEditing: boolean;
+  onStartEditing: () => void;
+  onStopEditing: () => void;
 }
 
-function RenameDialog({ currentName, onSave, onClose }: RenameDialogProps) {
-  const [name, setName] = useState(currentName);
+function InlineEditableName({ name, onSave, isEditing, onStartEditing, onStopEditing }: InlineEditableNameProps) {
+  const [editValue, setEditValue] = useState(name);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    inputRef.current?.focus();
-    inputRef.current?.select();
-  }, []);
+    if (isEditing) {
+      setEditValue(name);
+      // Use setTimeout to ensure the input is mounted before focusing
+      setTimeout(() => {
+        inputRef.current?.focus();
+        inputRef.current?.select();
+      }, 0);
+    }
+  }, [isEditing, name]);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (name.trim()) {
-      onSave(name.trim());
+  const handleSave = () => {
+    const trimmed = editValue.trim();
+    if (trimmed && trimmed !== name) {
+      onSave(trimmed);
+    }
+    onStopEditing();
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleSave();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setEditValue(name);
+      onStopEditing();
     }
   };
 
-  return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={onClose}>
-      <form
-        onSubmit={handleSubmit}
-        className="bg-zinc-800 rounded-lg p-4 w-72"
+  if (isEditing) {
+    return (
+      <input
+        ref={inputRef}
+        type="text"
+        value={editValue}
+        onChange={(e) => setEditValue(e.target.value)}
+        onBlur={handleSave}
+        onKeyDown={handleKeyDown}
         onClick={(e) => e.stopPropagation()}
-      >
-        <label className="block text-sm text-zinc-400 mb-2">Pattern name</label>
-        <input
-          ref={inputRef}
-          type="text"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          className="w-full px-3 py-2 bg-zinc-700 border border-zinc-600 rounded text-white focus:outline-none focus:border-emerald-500"
-        />
-        <div className="flex gap-2 mt-4">
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex-1 py-2 bg-zinc-700 hover:bg-zinc-600 text-zinc-300 rounded text-sm transition-colors"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-sm transition-colors"
-          >
-            Save
-          </button>
-        </div>
-      </form>
-    </div>
+        className="text-white font-medium bg-transparent border-b border-white/40 outline-none px-0 py-0"
+        style={{ width: `${Math.max(editValue.length, 1)}ch` }}
+      />
+    );
+  }
+
+  return (
+    <span
+      className="text-white font-medium cursor-text hover:border-b hover:border-white/20"
+      onClick={(e) => {
+        e.stopPropagation();
+        onStartEditing();
+      }}
+      title="Click to rename"
+    >
+      {name}
+    </span>
   );
 }
 
@@ -95,12 +111,18 @@ function ContextMenu({ x, y, onDelete, onClose }: ContextMenuProps) {
   return (
     <div
       ref={menuRef}
-      className="fixed bg-zinc-800 border border-zinc-700 rounded-lg shadow-xl py-1 z-50 min-w-[100px]"
-      style={{ left: x, top: y }}
+      className="fixed rounded-lg shadow-2xl py-1 z-50 min-w-[100px]"
+      style={{
+        left: x,
+        top: y,
+        background: 'linear-gradient(135deg, #161e2d, #141b29)',
+        border: '1px solid rgba(100, 140, 200, 0.2)',
+      }}
     >
       <button
         onClick={onDelete}
-        className="w-full px-3 py-1.5 text-left text-sm text-red-400 hover:bg-zinc-700 transition-colors"
+        className="w-full px-3 py-1.5 text-left text-sm transition-colors"
+        style={{ color: 'hsl(0, 70%, 65%)' }}
       >
         Delete
       </button>
@@ -134,9 +156,24 @@ function Container({ sequence, isFirst }: ContainerProps) {
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; index: number } | null>(null);
   const [audioInitialized, setAudioInitialized] = useState(false);
 
-  // Play this container's pattern
-  const handlePlay = useCallback(async (e: React.MouseEvent) => {
+  const colors = useMemo(() => getLevelColors(sequence.level), [sequence.level]);
+
+  // Playback state for this container
+  const isThisPlaying = transport.isPlaying && selection.selectedPatternId === sequence.id;
+
+  // Play or stop this container's pattern
+  const handlePlayToggle = useCallback(async (e: React.MouseEvent) => {
     e.stopPropagation();
+
+    // If this pattern is currently playing, stop it
+    if (isThisPlaying) {
+      audioEngine.stop();
+      setPlaying(false);
+      return;
+    }
+
+    // Select this pattern so playback state is connected
+    selectPattern(sequence.id);
 
     if (!audioInitialized) {
       await audioEngine.initialize();
@@ -149,7 +186,7 @@ function Container({ sequence, isFirst }: ContainerProps) {
     audioEngine.scheduleEvents(events, sequence.length, true);
     audioEngine.play();
     setPlaying(true);
-  }, [audioInitialized, transport.bpm, sequence.id, sequence.length, compilePattern, setPlaying, setCurrentBeat]);
+  }, [audioInitialized, transport.bpm, sequence.id, sequence.length, compilePattern, setPlaying, setCurrentBeat, selectPattern, isThisPlaying]);
 
   // Handle keyboard delete
   useEffect(() => {
@@ -166,7 +203,6 @@ function Container({ sequence, isFirst }: ContainerProps) {
 
   const handleRename = (name: string) => {
     updatePattern(sequence.id, { name });
-    setIsRenaming(false);
   };
 
   const handleDeleteContainer = () => {
@@ -192,9 +228,8 @@ function Container({ sequence, isFirst }: ContainerProps) {
     }
   };
 
-  // Playback state
-  const isPlaying = transport.isPlaying && selection.selectedPatternId === sequence.id;
-  const currentBeat = isPlaying ? transport.currentBeat % sequence.length : undefined;
+  // Playback state (use isThisPlaying defined above)
+  const currentBeat = isThisPlaying ? transport.currentBeat % sequence.length : undefined;
 
   // Beat offsets for playhead
   const childBeatOffsets = useMemo(() => {
@@ -208,7 +243,6 @@ function Container({ sequence, isFirst }: ContainerProps) {
   }, [sequence.children, patterns]);
 
   // Child refs for HorizontalDragList
-  // We need stable IDs that persist across reorders for smooth animations
   const slotIdsRef = useRef<string[]>([]);
   const slotIdCounterRef = useRef(0);
 
@@ -216,17 +250,13 @@ function Container({ sequence, isFirst }: ContainerProps) {
     const currentChildren = sequence.children;
     const prevIds = slotIdsRef.current;
 
-    // Only generate new IDs when items are added (length increased)
-    // When reordering, handleReorder updates slotIdsRef directly
     if (currentChildren.length > prevIds.length) {
-      // Add new IDs for new slots
       const newIds = [...prevIds];
       for (let i = prevIds.length; i < currentChildren.length; i++) {
         newIds.push(`slot-${slotIdCounterRef.current++}`);
       }
       slotIdsRef.current = newIds;
     } else if (currentChildren.length < prevIds.length) {
-      // Trim IDs when items are removed
       slotIdsRef.current = prevIds.slice(0, currentChildren.length);
     }
 
@@ -242,9 +272,8 @@ function Container({ sequence, isFirst }: ContainerProps) {
     e.dataTransfer.effectAllowed = 'copy';
   };
 
-  // Handle reordering - update slot IDs to maintain stable identity across renders
+  // Handle reordering
   const handleReorder = useCallback((reorderedItems: ChildRef[]) => {
-    // Preserve the ID order so animations work correctly
     slotIdsRef.current = reorderedItems.map(item => item.id);
     setSequenceChildren(sequence.id, reorderedItems.map(item => item.childId));
   }, [sequence.id, setSequenceChildren]);
@@ -265,42 +294,79 @@ function Container({ sequence, isFirst }: ContainerProps) {
 
   const isSelected = selection.selectedPatternId === sequence.id;
 
+  // Determine container visual state
+  const getContainerStyle = () => {
+    if (isThisPlaying) {
+      // Playing state - most prominent, with pulsing glow
+      return {
+        background: `linear-gradient(135deg, ${colors.bgTintHover}, ${colors.bgTint})`,
+        border: `2px solid ${colors.borderSelected}`,
+        boxShadow: `0 0 40px -5px ${colors.primary}, inset 0 0 30px -15px ${colors.primary}`,
+      };
+    }
+    if (isSelected) {
+      // Selected but not playing
+      return {
+        background: `linear-gradient(135deg, ${colors.bgTintHover}, ${colors.bgTint})`,
+        border: `1px solid ${colors.borderSelected}`,
+        boxShadow: `0 0 30px -5px ${colors.primary}`,
+      };
+    }
+    // Default state
+    return {
+      background: 'linear-gradient(135deg, rgba(25, 35, 55, 0.6), rgba(20, 28, 45, 0.5))',
+      border: '1px solid rgba(100, 140, 200, 0.15)',
+      boxShadow: 'none',
+    };
+  };
+
+  const containerStyle = getContainerStyle();
+
   return (
     <div
-      className={`bg-zinc-900 rounded-lg border transition-colors ${!isFirst ? 'mt-4' : ''} ${
-        isSelected ? 'border-emerald-500 ring-1 ring-emerald-500/50' : 'border-zinc-700'
-      }`}
+      className={`rounded-xl transition-all duration-200 ${!isFirst ? 'mt-4' : ''} ${isThisPlaying ? 'playing-container' : ''}`}
+      style={{
+        ...containerStyle,
+        ['--glow-color' as string]: colors.primary,
+      }}
       draggable
       onDragStart={handleNativeDragStart}
     >
       {/* Header */}
       <div
-        className={`flex items-center justify-between px-4 py-2 border-b rounded-t-lg cursor-pointer transition-colors ${
-          isSelected ? 'border-emerald-500/50 bg-emerald-900/30' : 'border-zinc-700 bg-zinc-800/50 hover:bg-zinc-800'
-        }`}
+        className="flex items-center justify-between px-4 py-2.5 rounded-t-xl cursor-pointer transition-all duration-200"
+        style={{
+          borderBottom: `1px solid ${isThisPlaying ? colors.borderSelected : isSelected ? colors.border : 'rgba(100, 140, 200, 0.08)'}`,
+          background: isThisPlaying ? colors.bgTintHover : isSelected ? colors.bgTint : 'transparent',
+        }}
         onClick={() => selectPattern(sequence.id)}
       >
         <div className="flex items-center gap-2">
-          <span className="text-white font-medium">{sequence.name}</span>
-          <button
-            onClick={(e) => { e.stopPropagation(); setIsRenaming(true); }}
-            className="text-zinc-500 hover:text-zinc-300 text-xs"
-            title="Rename"
-          >
-            ✎
-          </button>
+          <InlineEditableName
+            name={sequence.name}
+            onSave={handleRename}
+            isEditing={isRenaming}
+            onStartEditing={() => setIsRenaming(true)}
+            onStopEditing={() => setIsRenaming(false)}
+          />
         </div>
         <div className="flex items-center gap-2">
           <button
-            onClick={handlePlay}
-            className="p-1 text-zinc-400 hover:text-emerald-400 transition-colors"
-            title="Play pattern"
+            onClick={handlePlayToggle}
+            className="p-1 transition-all duration-200"
+            style={{ color: isThisPlaying ? colors.primary : isSelected ? colors.primary : 'rgba(140, 160, 200, 0.5)' }}
+            title={isThisPlaying ? "Stop pattern" : "Play pattern"}
           >
-            <Play className="w-4 h-4" fill="currentColor" />
+            {isThisPlaying ? (
+              <Pause className="w-4 h-4" fill="currentColor" />
+            ) : (
+              <Play className="w-4 h-4" fill="currentColor" />
+            )}
           </button>
           <button
             onClick={(e) => { e.stopPropagation(); handleDeleteContainer(); }}
-            className="text-zinc-500 hover:text-red-400 transition-colors text-sm"
+            className="transition-colors text-sm"
+            style={{ color: 'rgba(140, 160, 200, 0.4)' }}
             title="Delete container"
           >
             ×
@@ -320,8 +386,11 @@ function Container({ sequence, isFirst }: ContainerProps) {
           className="flex items-center min-w-max p-4 min-h-[100px] overflow-x-auto"
           itemClassName="flex-shrink-0"
           emptyState={
-            <div className="h-20 border-2 border-dashed border-zinc-700 rounded-lg flex items-center justify-center w-full">
-              <p className="text-zinc-500 text-sm">Drag patterns here</p>
+            <div
+              className="h-20 border-2 border-dashed rounded-lg flex items-center justify-center w-full"
+              style={{ borderColor: 'rgba(100, 140, 200, 0.15)' }}
+            >
+              <p style={{ color: 'rgba(140, 160, 200, 0.4)' }} className="text-sm">Drag patterns here</p>
             </div>
           }
           renderItem={(item, index, isDragging) => {
@@ -337,7 +406,7 @@ function Container({ sequence, isFirst }: ContainerProps) {
                 onContextMenu={(e) => handleContextMenu(e, index)}
                 className={`cursor-grab active:cursor-grabbing ${
                   selectedItemIndex === index
-                    ? 'ring-2 ring-white ring-offset-2 ring-offset-zinc-900 rounded-md'
+                    ? 'ring-2 ring-white/60 ring-offset-2 ring-offset-transparent rounded-md'
                     : ''
                 } ${isDragging ? 'opacity-90 shadow-lg' : ''}`}
               >
@@ -355,14 +424,7 @@ function Container({ sequence, isFirst }: ContainerProps) {
         />
       </div>
 
-      {/* Dialogs */}
-      {isRenaming && (
-        <RenameDialog
-          currentName={sequence.name}
-          onSave={handleRename}
-          onClose={() => setIsRenaming(false)}
-        />
-      )}
+      {/* Context menu */}
       {contextMenu && (
         <ContextMenu
           x={contextMenu.x}
@@ -384,6 +446,10 @@ export function MainCanvas() {
   const setFocusedArea = usePatternStore((state) => state.setFocusedArea);
 
   const selectedLevel = levels.find((l) => l.id === selection.selectedLevelId);
+  const colors = useMemo(
+    () => getLevelColors(selectedLevel?.number ?? 1),
+    [selectedLevel?.number]
+  );
 
   const containers = useMemo(() => {
     if (!selectedLevel) return [];
@@ -400,19 +466,22 @@ export function MainCanvas() {
 
   return (
     <div
-      className="flex-1 bg-zinc-950 p-4 overflow-auto"
+      className="flex-1 p-4 overflow-auto"
       onClick={() => setFocusedArea('canvas')}
+      style={{
+        background: 'radial-gradient(ellipse at top, rgba(40, 65, 110, 0.2) 0%, transparent 60%), linear-gradient(to bottom, #0f1520, #0c1119)',
+      }}
     >
       {!selectedLevel ? (
-        <div className="h-full flex items-center justify-center text-zinc-500">
-          <div className="text-center">
+        <div className="h-full flex items-center justify-center">
+          <div className="text-center" style={{ color: 'rgba(140, 160, 200, 0.5)' }}>
             <p className="text-lg mb-2">No level selected</p>
             <p className="text-sm">Select a level from the sidebar or add a new one</p>
           </div>
         </div>
       ) : selectedLevel.number === 0 ? (
-        <div className="h-full flex items-center justify-center text-zinc-500">
-          <div className="text-center">
+        <div className="h-full flex items-center justify-center">
+          <div className="text-center" style={{ color: 'rgba(140, 160, 200, 0.5)' }}>
             <p className="text-lg mb-2">Primitives</p>
             <p className="text-sm">These are the basic building blocks (Beat and Rest).</p>
             <p className="text-sm mt-2">Go to Level 1 or higher to create patterns.</p>
@@ -423,9 +492,19 @@ export function MainCanvas() {
           {/* Header */}
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-lg font-semibold text-white">{selectedLevel.name}</h2>
-            <span className="text-xs text-zinc-500">
-              {containers.length} container{containers.length !== 1 ? 's' : ''}
-            </span>
+            <button
+              onClick={handleAddContainer}
+              className="px-3 py-1.5 text-xs rounded-lg transition-all duration-200 flex items-center gap-1.5"
+              style={{
+                background: `linear-gradient(135deg, ${colors.primary}, ${colors.primaryHover})`,
+                color: 'white',
+              }}
+            >
+              <svg className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" />
+              </svg>
+              Add
+            </button>
           </div>
 
           {/* Containers */}
@@ -435,20 +514,9 @@ export function MainCanvas() {
             ))}
           </div>
 
-          {/* Add container button */}
-          <button
-            onClick={handleAddContainer}
-            className="mt-4 w-full py-3 border-2 border-dashed border-zinc-700 hover:border-emerald-500 rounded-lg text-zinc-500 hover:text-emerald-400 transition-colors flex items-center justify-center gap-2"
-          >
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" />
-            </svg>
-            Add Container
-          </button>
-
           {containers.length === 0 && (
-            <p className="mt-4 text-sm text-zinc-500 text-center">
-              No containers yet. Click &quot;Add Container&quot; to create your first pattern.
+            <p className="mt-4 text-sm text-center" style={{ color: 'rgba(140, 160, 200, 0.4)' }}>
+              No containers yet. Click &quot;Add&quot; to create your first pattern.
             </p>
           )}
         </>

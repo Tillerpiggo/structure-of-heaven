@@ -2,14 +2,25 @@
 
 import { usePatternStore } from '@/lib/store';
 import { audioEngine } from '@/lib/audioEngine';
-import { useCallback, useState, useRef, useEffect, DragEvent, MouseEvent } from 'react';
+import { useCallback, useState, useRef, useEffect, DragEvent, MouseEvent, useMemo } from 'react';
+import { getLevelColors } from '@/lib/levelColors';
 
 const PIXELS_PER_BEAT = 40;
-const TIMELINE_HEIGHT = 120;
 const RULER_HEIGHT = 24;
-const TRACK_HEIGHT = TIMELINE_HEIGHT - RULER_HEIGHT;
+const TRACK_HEIGHT = 48;
+const HEADER_HEIGHT = 32;
+const DRAG_HANDLE_HEIGHT = 8;
 
-export function ArrangementTimeline() {
+// Instrument names that correspond to track indices (matches audioEngine.ts)
+const TRACK_INSTRUMENTS = ['Kick', 'Snare', 'HiHat', 'Tom', 'Clap', 'Rim', 'Cowbell', 'Cymbal'];
+
+interface ArrangementTimelineProps {
+  height: number;
+  onDragHandleMouseDown: (e: React.MouseEvent) => void;
+  isDragging: boolean;
+}
+
+export function ArrangementTimeline({ height, onDragHandleMouseDown, isDragging }: ArrangementTimelineProps) {
   const arrangement = usePatternStore((state) => state.arrangement);
   const patterns = usePatternStore((state) => state.patterns);
   const transport = usePatternStore((state) => state.transport);
@@ -23,13 +34,24 @@ export function ArrangementTimeline() {
   const setCurrentBeat = usePatternStore((state) => state.setCurrentBeat);
 
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
-  const [isDragging, setIsDragging] = useState(false);
+  const [isDraggingItem, setIsDraggingItem] = useState(false);
   const [dragType, setDragType] = useState<'move' | 'resize' | null>(null);
   const [dragStartX, setDragStartX] = useState(0);
+  const [dragStartY, setDragStartY] = useState(0);
   const [dragStartBeat, setDragStartBeat] = useState(0);
+  const [dragStartTrack, setDragStartTrack] = useState(0);
   const [audioInitialized, setAudioInitialized] = useState(false);
+  const [trackCount, setTrackCount] = useState(1);
 
   const containerRef = useRef<HTMLDivElement>(null);
+
+  // Calculate the number of tracks from existing arrangement items
+  useEffect(() => {
+    const maxTrack = Math.max(0, ...arrangement.map((item) => item.track ?? 0));
+    if (maxTrack >= trackCount) {
+      setTrackCount(maxTrack + 1);
+    }
+  }, [arrangement, trackCount]);
 
   // Calculate total timeline length
   const maxBeat = Math.max(
@@ -44,6 +66,10 @@ export function ArrangementTimeline() {
     rulerMarks.push(beat);
   }
 
+  // Calculate available height for tracks
+  const availableTrackHeight = height - HEADER_HEIGHT - RULER_HEIGHT - DRAG_HANDLE_HEIGHT;
+  const tracksContainerHeight = Math.max(trackCount * TRACK_HEIGHT, availableTrackHeight);
+
   // Handle receiving drops from outside
   const handleDrop = useCallback(
     (e: DragEvent) => {
@@ -53,12 +79,15 @@ export function ArrangementTimeline() {
       if (patternId && patterns[patternId] && containerRef.current) {
         const rect = containerRef.current.getBoundingClientRect();
         const x = e.clientX - rect.left + containerRef.current.scrollLeft;
-        const beat = Math.max(0, Math.round((x / PIXELS_PER_BEAT) * 4) / 4); // Snap to quarter beats
+        const y = e.clientY - rect.top + containerRef.current.scrollTop - RULER_HEIGHT;
 
-        addToArrangement(patternId, beat);
+        const beat = Math.max(0, Math.round((x / PIXELS_PER_BEAT) * 4) / 4);
+        const track = Math.max(0, Math.min(trackCount - 1, Math.floor(y / TRACK_HEIGHT)));
+
+        addToArrangement(patternId, beat, undefined, track);
       }
     },
-    [patterns, addToArrangement]
+    [patterns, addToArrangement, trackCount]
   );
 
   const handleDragOver = useCallback((e: DragEvent) => {
@@ -71,13 +100,15 @@ export function ArrangementTimeline() {
     (e: MouseEvent, itemId: string, type: 'move' | 'resize') => {
       e.stopPropagation();
       setSelectedItemId(itemId);
-      setIsDragging(true);
+      setIsDraggingItem(true);
       setDragType(type);
       setDragStartX(e.clientX);
+      setDragStartY(e.clientY);
 
       const item = arrangement.find((i) => i.id === itemId);
       if (item) {
         setDragStartBeat(type === 'move' ? item.startBeat : item.duration);
+        setDragStartTrack(item.track ?? 0);
       }
     },
     [arrangement]
@@ -85,33 +116,36 @@ export function ArrangementTimeline() {
 
   const handleMouseMove = useCallback(
     (e: globalThis.MouseEvent) => {
-      if (!isDragging || !selectedItemId || !dragType) return;
+      if (!isDraggingItem || !selectedItemId || !dragType) return;
 
       const deltaX = e.clientX - dragStartX;
+      const deltaY = e.clientY - dragStartY;
       const deltaBeat = deltaX / PIXELS_PER_BEAT;
+      const deltaTrack = Math.round(deltaY / TRACK_HEIGHT);
 
       const item = arrangement.find((i) => i.id === selectedItemId);
       if (!item) return;
 
       if (dragType === 'move') {
         const newStartBeat = Math.max(0, Math.round((dragStartBeat + deltaBeat) * 4) / 4);
-        updateArrangementItem(selectedItemId, { startBeat: newStartBeat });
+        const newTrack = Math.max(0, Math.min(trackCount - 1, dragStartTrack + deltaTrack));
+        updateArrangementItem(selectedItemId, { startBeat: newStartBeat, track: newTrack });
       } else if (dragType === 'resize') {
         const minDuration = 0.25;
         const newDuration = Math.max(minDuration, Math.round((dragStartBeat + deltaBeat) * 4) / 4);
         updateArrangementItem(selectedItemId, { duration: newDuration });
       }
     },
-    [isDragging, selectedItemId, dragType, dragStartX, dragStartBeat, arrangement, updateArrangementItem]
+    [isDraggingItem, selectedItemId, dragType, dragStartX, dragStartY, dragStartBeat, dragStartTrack, trackCount, arrangement, updateArrangementItem]
   );
 
   const handleMouseUp = useCallback(() => {
-    setIsDragging(false);
+    setIsDraggingItem(false);
     setDragType(null);
   }, []);
 
   useEffect(() => {
-    if (isDragging) {
+    if (isDraggingItem) {
       window.addEventListener('mousemove', handleMouseMove);
       window.addEventListener('mouseup', handleMouseUp);
       return () => {
@@ -119,7 +153,7 @@ export function ArrangementTimeline() {
         window.removeEventListener('mouseup', handleMouseUp);
       };
     }
-  }, [isDragging, handleMouseMove, handleMouseUp]);
+  }, [isDraggingItem, handleMouseMove, handleMouseUp]);
 
   // Handle delete
   const handleDelete = useCallback(() => {
@@ -128,6 +162,32 @@ export function ArrangementTimeline() {
       setSelectedItemId(null);
     }
   }, [selectedItemId, removeFromArrangement]);
+
+  // Add track
+  const handleAddTrack = useCallback(() => {
+    setTrackCount((prev) => prev + 1);
+  }, []);
+
+  // Remove track (only if empty and not the last one)
+  const handleRemoveTrack = useCallback((trackIndex: number) => {
+    const itemsOnTrack = arrangement.filter((item) => (item.track ?? 0) === trackIndex);
+    if (itemsOnTrack.length > 0) {
+      alert('Cannot remove track with items on it');
+      return;
+    }
+    if (trackCount <= 1) {
+      return;
+    }
+
+    // Shift items on higher tracks down
+    arrangement.forEach((item) => {
+      if ((item.track ?? 0) > trackIndex) {
+        updateArrangementItem(item.id, { track: (item.track ?? 0) - 1 });
+      }
+    });
+
+    setTrackCount((prev) => prev - 1);
+  }, [arrangement, trackCount, updateArrangementItem]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -143,7 +203,7 @@ export function ArrangementTimeline() {
       if (e.key === 'd' && selectedItemId) {
         const item = arrangement.find((i) => i.id === selectedItemId);
         if (item) {
-          addToArrangement(item.patternId, item.startBeat + item.duration, item.duration);
+          addToArrangement(item.patternId, item.startBeat + item.duration, item.duration, item.track ?? 0);
         }
       }
     };
@@ -190,23 +250,70 @@ export function ArrangementTimeline() {
 
   return (
     <div
-      className="h-32 bg-zinc-950 border-t border-zinc-700 flex flex-col"
+      className="flex flex-col h-full"
       onClick={() => setFocusedArea('arrangement')}
+      style={{
+        background: 'linear-gradient(to bottom, #121925, #0f1520)',
+        borderTop: '1px solid rgba(100, 140, 200, 0.15)',
+      }}
     >
+      {/* Drag Handle */}
+      <div
+        className="flex items-center justify-center cursor-ns-resize select-none"
+        style={{
+          height: DRAG_HANDLE_HEIGHT,
+          background: isDragging
+            ? 'linear-gradient(to bottom, rgba(100, 140, 200, 0.3), rgba(100, 140, 200, 0.1))'
+            : 'linear-gradient(to bottom, rgba(100, 140, 200, 0.15), transparent)',
+        }}
+        onMouseDown={onDragHandleMouseDown}
+      >
+        <div
+          className="rounded-full"
+          style={{
+            width: 40,
+            height: 4,
+            background: isDragging ? 'rgba(150, 180, 220, 0.6)' : 'rgba(100, 140, 200, 0.3)',
+          }}
+        />
+      </div>
+
       {/* Header */}
-      <div className="h-8 bg-zinc-900 border-b border-zinc-700 flex items-center justify-between px-4">
-        <div className="flex items-center gap-2">
-          <h3 className="text-sm font-medium text-zinc-300">Arrangement</h3>
-          <span className="text-xs text-zinc-500">
-            {arrangement.length} item{arrangement.length !== 1 ? 's' : ''}
+      <div
+        className="flex items-center justify-between px-4"
+        style={{
+          height: HEADER_HEIGHT,
+          background: 'linear-gradient(to right, #141b29, #161e2d)',
+          borderBottom: '1px solid rgba(100, 140, 200, 0.1)',
+        }}
+      >
+        <div className="flex items-center gap-3">
+          <h3 className="text-sm font-medium" style={{ color: 'rgba(200, 215, 240, 0.9)' }}>Arrangement</h3>
+          <span className="text-xs" style={{ color: 'rgba(140, 160, 200, 0.5)' }}>
+            {arrangement.length} item{arrangement.length !== 1 ? 's' : ''} · {trackCount} track{trackCount !== 1 ? 's' : ''}
           </span>
+          <button
+            onClick={handleAddTrack}
+            className="px-2 py-0.5 text-xs rounded transition-all duration-200"
+            style={{
+              background: 'rgba(100, 140, 200, 0.15)',
+              color: 'rgba(140, 180, 220, 0.8)',
+              border: '1px solid rgba(100, 140, 200, 0.2)',
+            }}
+          >
+            + Track
+          </button>
         </div>
 
         <div className="flex items-center gap-2">
           {selectedItemId && (
             <button
               onClick={handleDelete}
-              className="px-2 py-1 text-xs bg-red-900/50 hover:bg-red-800 text-red-300 rounded transition-colors"
+              className="px-2 py-1 text-xs rounded transition-all duration-200"
+              style={{
+                background: 'rgba(200, 60, 60, 0.2)',
+                color: 'hsl(0, 70%, 65%)',
+              }}
             >
               Delete
             </button>
@@ -214,7 +321,12 @@ export function ArrangementTimeline() {
           <button
             onClick={handleExport}
             disabled={arrangement.length === 0}
-            className="px-2 py-1 text-xs bg-emerald-600 hover:bg-emerald-500 disabled:bg-zinc-700 disabled:text-zinc-500 text-white rounded transition-colors"
+            className="px-2 py-1 text-xs rounded transition-all duration-200 text-white disabled:opacity-30"
+            style={{
+              background: arrangement.length > 0
+                ? 'linear-gradient(135deg, hsl(220, 80%, 50%), hsl(250, 70%, 55%))'
+                : 'rgba(60, 80, 120, 0.2)',
+            }}
           >
             Export WAV
           </button>
@@ -224,7 +336,7 @@ export function ArrangementTimeline() {
       {/* Timeline */}
       <div
         ref={containerRef}
-        className="flex-1 overflow-x-auto overflow-y-hidden relative"
+        className="flex-1 overflow-auto relative"
         onDrop={handleDrop}
         onDragOver={handleDragOver}
         onClick={(e) => {
@@ -233,34 +345,87 @@ export function ArrangementTimeline() {
           }
         }}
       >
-        <div className="relative" style={{ width: totalWidth, height: TIMELINE_HEIGHT - 32 }}>
-          {/* Ruler */}
+        <div className="relative" style={{ width: totalWidth, minHeight: '100%' }}>
+          {/* Ruler - sticky at top */}
           <div
-            className="sticky top-0 bg-zinc-900 border-b border-zinc-700 z-10"
-            style={{ height: RULER_HEIGHT }}
+            className="sticky top-0 z-10"
+            style={{
+              height: RULER_HEIGHT,
+              background: 'linear-gradient(to bottom, #161e2d, #141b29)',
+              borderBottom: '1px solid rgba(100, 140, 200, 0.1)',
+            }}
           >
             {rulerMarks.map((beat) => (
               <div
                 key={beat}
-                className="absolute top-0 h-full border-l border-zinc-700"
-                style={{ left: beat * PIXELS_PER_BEAT }}
+                className="absolute top-0 h-full"
+                style={{
+                  left: beat * PIXELS_PER_BEAT,
+                  borderLeft: '1px solid rgba(100, 140, 200, 0.15)',
+                }}
               >
-                <span className="text-xs text-zinc-500 ml-1">{beat + 1}</span>
+                <span className="text-xs ml-1" style={{ color: 'rgba(140, 160, 200, 0.5)' }}>{beat + 1}</span>
               </div>
             ))}
           </div>
 
-          {/* Track area */}
+          {/* Tracks area */}
           <div
-            className="relative bg-zinc-950/50"
-            style={{ height: TRACK_HEIGHT - 32, top: RULER_HEIGHT }}
+            className="relative"
+            style={{
+              minHeight: tracksContainerHeight,
+            }}
           >
+            {/* Track backgrounds and labels */}
+            {Array.from({ length: trackCount }).map((_, trackIndex) => (
+              <div
+                key={trackIndex}
+                className="absolute left-0 right-0 flex items-center group"
+                style={{
+                  top: trackIndex * TRACK_HEIGHT,
+                  height: TRACK_HEIGHT,
+                  background: trackIndex % 2 === 0
+                    ? 'rgba(10, 15, 25, 0.3)'
+                    : 'rgba(15, 20, 35, 0.3)',
+                  borderBottom: '1px solid rgba(100, 140, 200, 0.05)',
+                }}
+              >
+                {/* Track label */}
+                <div
+                  className="sticky left-0 z-5 flex items-center gap-1.5 px-2"
+                  style={{
+                    minWidth: 80,
+                    height: '100%',
+                    background: 'linear-gradient(to right, rgba(20, 27, 41, 0.98), rgba(20, 27, 41, 0.8), transparent)',
+                  }}
+                >
+                  <span className="text-xs font-medium" style={{ color: 'rgba(180, 200, 230, 0.7)' }}>
+                    {TRACK_INSTRUMENTS[trackIndex % TRACK_INSTRUMENTS.length]}
+                  </span>
+                  {trackCount > 1 && (
+                    <button
+                      onClick={() => handleRemoveTrack(trackIndex)}
+                      className="opacity-0 group-hover:opacity-100 transition-opacity text-xs px-1"
+                      style={{ color: 'rgba(200, 100, 100, 0.6)' }}
+                      title="Remove track"
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+
             {/* Grid lines */}
             {rulerMarks.map((beat) => (
               <div
                 key={beat}
-                className="absolute top-0 h-full border-l border-zinc-800"
-                style={{ left: beat * PIXELS_PER_BEAT }}
+                className="absolute top-0"
+                style={{
+                  left: beat * PIXELS_PER_BEAT,
+                  height: tracksContainerHeight,
+                  borderLeft: '1px solid rgba(100, 140, 200, 0.05)',
+                }}
               />
             ))}
 
@@ -272,21 +437,24 @@ export function ArrangementTimeline() {
               const isSelected = selectedItemId === item.id;
               const width = item.duration * PIXELS_PER_BEAT;
               const left = item.startBeat * PIXELS_PER_BEAT;
+              const trackIndex = item.track ?? 0;
+              const top = trackIndex * TRACK_HEIGHT + 4;
 
-              // Color based on pattern type
-              const bgColor = pattern.type === 'atom' ? 'bg-orange-500/30' : 'bg-emerald-500/30';
-              const borderColor = pattern.type === 'atom' ? 'border-orange-500' : 'border-emerald-500';
+              // Get level-based colors
+              const colors = getLevelColors(pattern.level);
 
               return (
                 <div
                   key={item.id}
-                  className={`absolute top-1 cursor-move rounded border ${bgColor} ${borderColor} ${
-                    isSelected ? 'ring-2 ring-white' : ''
-                  }`}
+                  className="absolute cursor-move rounded transition-all duration-150"
                   style={{
                     left,
+                    top,
                     width,
-                    height: TRACK_HEIGHT - 40,
+                    height: TRACK_HEIGHT - 8,
+                    background: colors.bgTint,
+                    border: `1px solid ${isSelected ? colors.borderSelected : colors.border}`,
+                    boxShadow: isSelected ? `0 0 15px -3px ${colors.primary}` : 'none',
                   }}
                   onMouseDown={(e) => handleItemMouseDown(e, item.id, 'move')}
                   onClick={(e) => {
@@ -294,11 +462,17 @@ export function ArrangementTimeline() {
                     setSelectedItemId(item.id);
                   }}
                 >
-                  <div className="px-2 py-1 text-xs text-white truncate">{pattern.name}</div>
+                  <div
+                    className="px-2 py-1 text-xs truncate"
+                    style={{ color: colors.text }}
+                  >
+                    {pattern.name}
+                  </div>
 
                   {/* Resize handle */}
                   <div
-                    className="absolute right-0 top-0 w-2 h-full cursor-ew-resize bg-white/20 hover:bg-white/40"
+                    className="absolute right-0 top-0 w-2 h-full cursor-ew-resize transition-colors"
+                    style={{ background: 'rgba(255, 255, 255, 0.1)' }}
                     onMouseDown={(e) => handleItemMouseDown(e, item.id, 'resize')}
                   />
                 </div>
@@ -308,8 +482,13 @@ export function ArrangementTimeline() {
             {/* Playhead */}
             {transport.isPlaying && (
               <div
-                className="absolute top-0 w-0.5 bg-red-500 z-20"
-                style={{ left: playheadX, height: TRACK_HEIGHT - 32 }}
+                className="absolute top-0 w-0.5 z-20 pointer-events-none"
+                style={{
+                  left: playheadX,
+                  height: tracksContainerHeight,
+                  background: 'linear-gradient(to bottom, hsl(220, 90%, 70%), hsl(260, 80%, 60%))',
+                  boxShadow: '0 0 8px 2px hsla(220, 90%, 70%, 0.5)',
+                }}
               />
             )}
           </div>
@@ -317,8 +496,8 @@ export function ArrangementTimeline() {
 
         {/* Empty state */}
         {arrangement.length === 0 && (
-          <div className="absolute inset-0 flex items-center justify-center text-zinc-500 text-sm pointer-events-none">
-            <div className="text-center">
+          <div className="absolute inset-0 flex items-center justify-center text-sm pointer-events-none">
+            <div className="text-center" style={{ color: 'rgba(140, 160, 200, 0.4)' }}>
               <p>Drag patterns here to arrange them</p>
               <p className="text-xs mt-1">or click "Add to Arrangement" in the detail panel</p>
             </div>

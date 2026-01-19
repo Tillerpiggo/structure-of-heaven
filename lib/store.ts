@@ -91,7 +91,7 @@ interface PatternStore {
   setSequenceChildren: (sequenceId: string, children: string[]) => void;
 
   // Actions - Arrangement
-  addToArrangement: (patternId: string, startBeat: number, duration?: number) => string;
+  addToArrangement: (patternId: string, startBeat: number, duration?: number, track?: number) => string;
   updateArrangementItem: (itemId: string, updates: Partial<ArrangementItem>) => void;
   removeFromArrangement: (itemId: string) => void;
 
@@ -395,7 +395,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
   },
 
   // Arrangement actions
-  addToArrangement: (patternId, startBeat, duration) => {
+  addToArrangement: (patternId, startBeat, duration, track = 0) => {
     const pattern = get().patterns[patternId];
     if (!pattern) throw new Error('Pattern not found');
 
@@ -405,6 +405,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
       patternId,
       startBeat,
       duration: duration ?? pattern.length,
+      track,
     };
 
     set({
@@ -494,6 +495,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
         events = [{
           time: pattern.position * pattern.length,
           type: 'beat',
+          track: 0, // Default track, will be overridden by compileArrangement
           data: {
             velocity: pattern.atomData.velocity,
             duration: pattern.atomData.duration,
@@ -546,6 +548,8 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
       const pattern = get().patterns[item.patternId];
       if (!pattern) continue;
 
+      const trackIndex = item.track ?? 0;
+
       // Handle looping
       const numLoops = Math.ceil(item.duration / pattern.length);
 
@@ -558,6 +562,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
             allEvents.push({
               ...event,
               time: absoluteTime,
+              track: trackIndex, // Use the arrangement item's track
             });
           }
         }

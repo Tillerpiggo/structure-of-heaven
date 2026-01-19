@@ -22,17 +22,20 @@ import {
 const STORAGE_KEY_PROJECTS = 'pattern-music-projects';
 const STORAGE_KEY_CURRENT = 'pattern-music-current-project';
 
-// Default primitive ID (Level 0)
+// Default primitive IDs (Level 0)
 export const PRIMITIVE_HIT_ID = 'primitive-hit';
+export const PRIMITIVE_SUBDIVIDE_ID = 'primitive-subdivide';
+export const PRIMITIVE_TRIPLET_ID = 'primitive-triplet';
+export const PRIMITIVE_QUAD_ID = 'primitive-quad';
 
 // Create default primitive atom
-function createPrimitiveAtom(id: string, name: string, duration: number): AtomPattern {
+function createPrimitiveAtom(id: string, name: string, duration: number, atomType: AtomPattern['atomType'] = 'hit'): AtomPattern {
   return {
     id,
     name,
     level: 0,
     type: 'atom',
-    atomType: 'hit',
+    atomType,
     atomData: { velocity: 1, duration },
     length: duration,
     position: 0,
@@ -40,8 +43,12 @@ function createPrimitiveAtom(id: string, name: string, duration: number): AtomPa
 }
 
 // Default primitives at Level 0
+// Default length is 4 beats for more convenient patterns
 const defaultPrimitives: AtomPattern[] = [
-  createPrimitiveAtom(PRIMITIVE_HIT_ID, 'Hit', 1),
+  createPrimitiveAtom(PRIMITIVE_HIT_ID, 'Hit', 4, 'hit'),
+  createPrimitiveAtom(PRIMITIVE_SUBDIVIDE_ID, 'Subdivide (2x)', 4, 'subdivide'),
+  createPrimitiveAtom(PRIMITIVE_TRIPLET_ID, 'Triplet (3x)', 4, 'triplet'),
+  createPrimitiveAtom(PRIMITIVE_QUAD_ID, 'Quad (4x)', 4, 'quad'),
 ];
 
 // Default Level 0
@@ -193,10 +200,17 @@ interface PatternStore {
 
   // Actions - Sequence editing
   addToSequence: (sequenceId: string, patternId: string, index?: number) => void;
+  addToSequenceAtTrack: (sequenceId: string, patternId: string, track: number, index?: number) => void;
   removeFromSequence: (sequenceId: string, index: number) => void;
+  removeFromSequenceAtTrack: (sequenceId: string, track: number, index: number) => void;
   reorderSequence: (sequenceId: string, fromIndex: number, toIndex: number) => void;
+  reorderSequenceTrack: (sequenceId: string, track: number, fromIndex: number, toIndex: number) => void;
   setSequenceChildren: (sequenceId: string, children: SequenceChild[]) => void;
+  setSequenceTrackChildren: (sequenceId: string, track: number, children: SequenceChild[]) => void;
   toggleChildEnabled: (sequenceId: string, index: number) => void;
+  toggleChildEnabledAtTrack: (sequenceId: string, track: number, index: number) => void;
+  addTrackToSequence: (sequenceId: string) => void;
+  removeTrackFromSequence: (sequenceId: string, trackIndex: number) => void;
 
   // Actions - Arrangement
   addToArrangement: (patternId: string, startBeat: number, duration?: number, track?: number) => string;
@@ -239,6 +253,17 @@ let saveTimeout: ReturnType<typeof setTimeout> | null = null;
 function debouncedSave(fn: () => void, delay: number = 500) {
   if (saveTimeout) clearTimeout(saveTimeout);
   saveTimeout = setTimeout(fn, delay);
+}
+
+// Calculate pattern length as max of all track lengths (parallel tracks)
+function calculateParallelLength(children: SequenceChild[], patterns: Record<string, Pattern>): number {
+  const trackLengths = new Map<number, number>();
+  for (const child of children) {
+    const track = child.track ?? 0;
+    const len = patterns[child.patternId]?.length ?? 0;
+    trackLengths.set(track, (trackLengths.get(track) ?? 0) + len);
+  }
+  return Math.max(0, ...trackLengths.values());
 }
 
 export const usePatternStore = create<PatternStore>((set, get) => ({
@@ -491,6 +516,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
       type: 'sequence',
       children: [],
       length: 0,
+      trackCount: 1,
     };
 
     set({
@@ -547,6 +573,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
       type: 'sequence',
       children: [],
       length: 0,
+      trackCount: 1,
     };
 
     set({
@@ -629,7 +656,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
       return;
     }
 
-    const newChild: SequenceChild = { patternId, enabled: true };
+    const newChild: SequenceChild = { patternId, enabled: false, track: 0 };
     const newChildren = [...sequence.children];
     if (index !== undefined && index >= 0 && index <= newChildren.length) {
       newChildren.splice(index, 0, newChild);
@@ -637,11 +664,8 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
       newChildren.push(newChild);
     }
 
-    // Recalculate length (sum of all children)
-    const newLength = newChildren.reduce((sum, child) => {
-      const p = patterns[child.patternId];
-      return sum + (p?.length || 0);
-    }, 0);
+    // Recalculate length (max of all track lengths)
+    const newLength = calculateParallelLength(newChildren, patterns);
 
     const updatedSequence: SequencePattern = {
       ...sequence,
@@ -667,11 +691,8 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
 
     const newChildren = sequence.children.filter((_, i) => i !== index);
 
-    // Recalculate length
-    const newLength = newChildren.reduce((sum, child) => {
-      const p = patterns[child.patternId];
-      return sum + (p?.length || 0);
-    }, 0);
+    // Recalculate length (max of all track lengths)
+    const newLength = calculateParallelLength(newChildren, patterns);
 
     const updatedSequence: SequencePattern = {
       ...sequence,
@@ -720,11 +741,8 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
 
     if (!sequence || !isSequencePattern(sequence)) return;
 
-    // Recalculate length
-    const newLength = children.reduce((sum, child) => {
-      const p = patterns[child.patternId];
-      return sum + (p?.length || 0);
-    }, 0);
+    // Recalculate length (max of all track lengths)
+    const newLength = calculateParallelLength(children, patterns);
 
     const updatedSequence: SequencePattern = {
       ...sequence,
@@ -763,6 +781,205 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     });
 
     get().invalidateCache(sequenceId);
+    get()._syncToProject();
+  },
+
+  // Add to specific track
+  addToSequenceAtTrack: (sequenceId, patternId, track, index) => {
+    const { patterns } = get();
+    const sequence = patterns[sequenceId];
+    const child = patterns[patternId];
+
+    if (!sequence || !isSequencePattern(sequence)) return;
+    if (!child) return;
+    if (child.level >= sequence.level) return;
+
+    const newChild: SequenceChild = { patternId, enabled: false, track };
+
+    // Get children for this track
+    const trackChildren = sequence.children.filter(c => (c.track ?? 0) === track);
+    const otherChildren = sequence.children.filter(c => (c.track ?? 0) !== track);
+
+    // Insert at index within track
+    if (index !== undefined && index >= 0 && index <= trackChildren.length) {
+      trackChildren.splice(index, 0, newChild);
+    } else {
+      trackChildren.push(newChild);
+    }
+
+    // Combine all children
+    const newChildren = [...otherChildren, ...trackChildren];
+    const newLength = calculateParallelLength(newChildren, patterns);
+
+    const updatedSequence: SequencePattern = {
+      ...sequence,
+      children: newChildren,
+      length: newLength,
+    };
+
+    set({ patterns: { ...patterns, [sequenceId]: updatedSequence } });
+    get().invalidateCache(sequenceId);
+    get().rebuildDependencyGraph();
+    get()._syncToProject();
+  },
+
+  // Remove from specific track
+  removeFromSequenceAtTrack: (sequenceId, track, index) => {
+    const { patterns } = get();
+    const sequence = patterns[sequenceId];
+
+    if (!sequence || !isSequencePattern(sequence)) return;
+
+    // Get children for this track and filter out the one at index
+    const trackChildren = sequence.children.filter(c => (c.track ?? 0) === track);
+    if (index < 0 || index >= trackChildren.length) return;
+
+    trackChildren.splice(index, 1);
+    const otherChildren = sequence.children.filter(c => (c.track ?? 0) !== track);
+    const newChildren = [...otherChildren, ...trackChildren];
+    const newLength = calculateParallelLength(newChildren, patterns);
+
+    const updatedSequence: SequencePattern = {
+      ...sequence,
+      children: newChildren,
+      length: newLength,
+    };
+
+    set({ patterns: { ...patterns, [sequenceId]: updatedSequence } });
+    get().invalidateCache(sequenceId);
+    get().rebuildDependencyGraph();
+    get()._syncToProject();
+  },
+
+  // Reorder within a track
+  reorderSequenceTrack: (sequenceId, track, fromIndex, toIndex) => {
+    const { patterns } = get();
+    const sequence = patterns[sequenceId];
+
+    if (!sequence || !isSequencePattern(sequence)) return;
+
+    const trackChildren = sequence.children.filter(c => (c.track ?? 0) === track);
+    if (fromIndex < 0 || fromIndex >= trackChildren.length) return;
+    if (toIndex < 0 || toIndex >= trackChildren.length) return;
+    if (fromIndex === toIndex) return;
+
+    const [moved] = trackChildren.splice(fromIndex, 1);
+    trackChildren.splice(toIndex, 0, moved);
+
+    const otherChildren = sequence.children.filter(c => (c.track ?? 0) !== track);
+    const newChildren = [...otherChildren, ...trackChildren];
+
+    const updatedSequence: SequencePattern = {
+      ...sequence,
+      children: newChildren,
+    };
+
+    set({ patterns: { ...patterns, [sequenceId]: updatedSequence } });
+    get().invalidateCache(sequenceId);
+    get()._syncToProject();
+  },
+
+  // Set children for a specific track
+  setSequenceTrackChildren: (sequenceId, track, children) => {
+    const { patterns } = get();
+    const sequence = patterns[sequenceId];
+
+    if (!sequence || !isSequencePattern(sequence)) return;
+
+    // Ensure all provided children have the correct track
+    const trackChildren = children.map(c => ({ ...c, track }));
+    const otherChildren = sequence.children.filter(c => (c.track ?? 0) !== track);
+    const newChildren = [...otherChildren, ...trackChildren];
+    const newLength = calculateParallelLength(newChildren, patterns);
+
+    const updatedSequence: SequencePattern = {
+      ...sequence,
+      children: newChildren,
+      length: newLength,
+    };
+
+    set({ patterns: { ...patterns, [sequenceId]: updatedSequence } });
+    get().invalidateCache(sequenceId);
+    get()._syncToProject();
+  },
+
+  // Toggle enabled at specific track
+  toggleChildEnabledAtTrack: (sequenceId, track, index) => {
+    const { patterns } = get();
+    const sequence = patterns[sequenceId];
+
+    if (!sequence || !isSequencePattern(sequence)) return;
+
+    const trackChildren = sequence.children.filter(c => (c.track ?? 0) === track);
+    if (index < 0 || index >= trackChildren.length) return;
+
+    // Find the actual index in the full children array
+    let trackIndex = 0;
+    const newChildren = sequence.children.map(child => {
+      if ((child.track ?? 0) === track) {
+        if (trackIndex === index) {
+          trackIndex++;
+          return { ...child, enabled: !child.enabled };
+        }
+        trackIndex++;
+      }
+      return child;
+    });
+
+    const updatedSequence: SequencePattern = {
+      ...sequence,
+      children: newChildren,
+    };
+
+    set({ patterns: { ...patterns, [sequenceId]: updatedSequence } });
+    get().invalidateCache(sequenceId);
+    get()._syncToProject();
+  },
+
+  // Add a new track to sequence
+  addTrackToSequence: (sequenceId) => {
+    const { patterns } = get();
+    const sequence = patterns[sequenceId];
+
+    if (!sequence || !isSequencePattern(sequence)) return;
+
+    const updatedSequence: SequencePattern = {
+      ...sequence,
+      trackCount: (sequence.trackCount ?? 1) + 1,
+    };
+
+    set({ patterns: { ...patterns, [sequenceId]: updatedSequence } });
+    get()._syncToProject();
+  },
+
+  // Remove a track from sequence
+  removeTrackFromSequence: (sequenceId, trackIndex) => {
+    const { patterns } = get();
+    const sequence = patterns[sequenceId];
+
+    if (!sequence || !isSequencePattern(sequence)) return;
+    if ((sequence.trackCount ?? 1) <= 1) return; // Can't remove last track
+
+    // Remove children from this track and reassign higher tracks
+    const newChildren = sequence.children
+      .filter(c => (c.track ?? 0) !== trackIndex)
+      .map(c => ({
+        ...c,
+        track: (c.track ?? 0) > trackIndex ? (c.track ?? 0) - 1 : (c.track ?? 0),
+      }));
+
+    const newLength = calculateParallelLength(newChildren, patterns);
+
+    const updatedSequence: SequencePattern = {
+      ...sequence,
+      children: newChildren,
+      trackCount: (sequence.trackCount ?? 1) - 1,
+      length: newLength,
+    };
+
+    set({ patterns: { ...patterns, [sequenceId]: updatedSequence } });
+    get().invalidateCache(sequenceId);
+    get().rebuildDependencyGraph();
     get()._syncToProject();
   },
 
@@ -955,26 +1172,109 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
       }
       // Disabled atoms produce no events (but still occupy time)
     } else if (isSequencePattern(pattern)) {
-      // Compile sequence - concatenate all children sequentially
-      let offset = 0;
+      // Compile sequence - group by track, compile each track sequentially
+      // Different tracks play in parallel (same start time)
+      const childrenByTrack = new Map<number, typeof pattern.children>();
       for (const child of pattern.children) {
-        const childPattern = patterns[child.patternId];
-        if (!childPattern) continue;
-
-        // Pass enabled state to child compilation
-        const childEvents = (get().compilePattern as (id: string, enabled?: boolean) => CompiledEvent[])(
-          child.patternId,
-          child.enabled
-        );
-        // Offset each event by current position
-        for (const event of childEvents) {
-          events.push({
-            ...event,
-            time: event.time + offset,
-          });
+        const track = child.track ?? 0;
+        if (!childrenByTrack.has(track)) {
+          childrenByTrack.set(track, []);
         }
-        offset += childPattern.length;
+        childrenByTrack.get(track)!.push(child);
       }
+
+      // Internal structure to track events with their source track and time range
+      interface InternalEvent {
+        event: CompiledEvent;
+        sourceTrack: number;  // Track within this sequence pattern
+        startTime: number;
+        endTime: number;
+        atomType: 'hit' | 'subdivide' | 'triplet' | 'quad';
+      }
+
+      const internalEvents: InternalEvent[] = [];
+
+      // Compile each track's children sequentially
+      for (const [trackNum, trackChildren] of childrenByTrack) {
+        let offset = 0;
+        for (const child of trackChildren) {
+          const childPattern = patterns[child.patternId];
+          if (!childPattern) continue;
+
+          // Get atom type if this is an atom pattern
+          const atomType = isAtomPattern(childPattern) ? childPattern.atomType : 'hit';
+
+          if (child.enabled) {
+            // Pass enabled state to child compilation
+            const childEvents = (get().compilePattern as (id: string, enabled?: boolean) => CompiledEvent[])(
+              child.patternId,
+              true
+            );
+            // Add each event with track info
+            for (const event of childEvents) {
+              internalEvents.push({
+                event: {
+                  ...event,
+                  time: event.time + offset,
+                },
+                sourceTrack: trackNum,
+                startTime: offset,
+                endTime: offset + childPattern.length,
+                atomType,
+              });
+            }
+          }
+          offset += childPattern.length;
+        }
+      }
+
+      // Apply subdivisions: subdivision atoms on higher tracks affect hits on lower tracks
+      const subdivisions = internalEvents.filter(e =>
+        e.atomType === 'subdivide' || e.atomType === 'triplet' || e.atomType === 'quad'
+      );
+
+      // Process each subdivision
+      const processedEvents: CompiledEvent[] = [];
+      const hitEvents = internalEvents.filter(e => e.atomType === 'hit');
+
+      for (const hitEvent of hitEvents) {
+        // Find any subdivisions that overlap this hit (on higher track numbers)
+        const overlappingSubdivisions = subdivisions.filter(sub =>
+          sub.sourceTrack > hitEvent.sourceTrack &&
+          sub.startTime < hitEvent.endTime &&
+          sub.endTime > hitEvent.startTime
+        );
+
+        if (overlappingSubdivisions.length === 0) {
+          // No subdivisions, add the event as-is
+          processedEvents.push(hitEvent.event);
+        } else {
+          // Apply the subdivision with the highest multiplier
+          let multiplier = 1;
+          for (const sub of overlappingSubdivisions) {
+            const subMult = sub.atomType === 'quad' ? 4 : sub.atomType === 'triplet' ? 3 : 2;
+            multiplier = Math.max(multiplier, subMult);
+          }
+
+          // Generate subdivided events
+          const originalDuration = hitEvent.event.data.duration;
+          const subdividedDuration = originalDuration / multiplier;
+          const timeStep = originalDuration / multiplier;
+
+          for (let i = 0; i < multiplier; i++) {
+            processedEvents.push({
+              ...hitEvent.event,
+              time: hitEvent.event.time + (i * timeStep),
+              data: {
+                ...hitEvent.event.data,
+                duration: subdividedDuration,
+              },
+            });
+          }
+        }
+      }
+
+      events = processedEvents;
     }
     // Note: CompoundPattern compilation removed - simplified model uses only sequences
 

@@ -5,7 +5,7 @@ import { isSequencePattern, SequencePattern } from '@/lib/types';
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { HorizontalDragList } from './dnd';
 import { PatternBlock } from './PatternBlock';
-import { Play, Pause } from 'lucide-react';
+import { Play, Pause, Plus, X } from 'lucide-react';
 import { audioEngine } from '@/lib/audioEngine';
 import { getLevelColors } from '@/lib/levelColors';
 
@@ -142,9 +142,15 @@ function Container({ sequence, isFirst }: ContainerProps) {
   const selection = usePatternStore((state) => state.selection);
   const updatePattern = usePatternStore((state) => state.updatePattern);
   const removeFromSequence = usePatternStore((state) => state.removeFromSequence);
+  const removeFromSequenceAtTrack = usePatternStore((state) => state.removeFromSequenceAtTrack);
   const setSequenceChildren = usePatternStore((state) => state.setSequenceChildren);
+  const setSequenceTrackChildren = usePatternStore((state) => state.setSequenceTrackChildren);
   const toggleChildEnabled = usePatternStore((state) => state.toggleChildEnabled);
+  const toggleChildEnabledAtTrack = usePatternStore((state) => state.toggleChildEnabledAtTrack);
   const addToSequence = usePatternStore((state) => state.addToSequence);
+  const addToSequenceAtTrack = usePatternStore((state) => state.addToSequenceAtTrack);
+  const addTrackToSequence = usePatternStore((state) => state.addTrackToSequence);
+  const removeTrackFromSequence = usePatternStore((state) => state.removeTrackFromSequence);
   const deletePattern = usePatternStore((state) => state.deletePattern);
   const getDependents = usePatternStore((state) => state.getDependents);
   const selectPattern = usePatternStore((state) => state.selectPattern);
@@ -153,11 +159,12 @@ function Container({ sequence, isFirst }: ContainerProps) {
   const setCurrentBeat = usePatternStore((state) => state.setCurrentBeat);
 
   const [isRenaming, setIsRenaming] = useState(false);
-  const [selectedItemIndex, setSelectedItemIndex] = useState<number | null>(null);
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; index: number } | null>(null);
+  const [selectedItem, setSelectedItem] = useState<{ track: number; index: number } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; track: number; index: number } | null>(null);
   const [audioInitialized, setAudioInitialized] = useState(false);
 
   const colors = useMemo(() => getLevelColors(sequence.level), [sequence.level]);
+  const trackCount = sequence.trackCount ?? 1;
 
   // Playback state for this container
   const isThisPlaying = transport.isPlaying && selection.selectedPatternId === sequence.id;
@@ -192,15 +199,15 @@ function Container({ sequence, isFirst }: ContainerProps) {
   // Handle keyboard delete
   useEffect(() => {
     const handleKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (selectedItemIndex !== null && (e.key === 'Delete' || e.key === 'Backspace')) {
+      if (selectedItem !== null && (e.key === 'Delete' || e.key === 'Backspace')) {
         e.preventDefault();
-        removeFromSequence(sequence.id, selectedItemIndex);
-        setSelectedItemIndex(null);
+        removeFromSequenceAtTrack(sequence.id, selectedItem.track, selectedItem.index);
+        setSelectedItem(null);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedItemIndex, sequence.id, removeFromSequence]);
+  }, [selectedItem, sequence.id, removeFromSequenceAtTrack]);
 
   const handleRename = (name: string) => {
     updatePattern(sequence.id, { name });
@@ -215,57 +222,94 @@ function Container({ sequence, isFirst }: ContainerProps) {
     }
   };
 
-  const handleContextMenu = (e: React.MouseEvent, index: number) => {
+  const handleContextMenu = (e: React.MouseEvent, track: number, index: number) => {
     e.preventDefault();
-    setContextMenu({ x: e.clientX, y: e.clientY, index });
-    setSelectedItemIndex(index);
+    setContextMenu({ x: e.clientX, y: e.clientY, track, index });
+    setSelectedItem({ track, index });
   };
 
   const handleDeleteItem = () => {
     if (contextMenu) {
-      removeFromSequence(sequence.id, contextMenu.index);
+      removeFromSequenceAtTrack(sequence.id, contextMenu.track, contextMenu.index);
       setContextMenu(null);
-      setSelectedItemIndex(null);
+      setSelectedItem(null);
     }
+  };
+
+  const handleAddTrack = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    addTrackToSequence(sequence.id);
+  };
+
+  const handleRemoveTrack = (e: React.MouseEvent, trackIndex: number) => {
+    e.stopPropagation();
+    removeTrackFromSequence(sequence.id, trackIndex);
   };
 
   // Playback state (use isThisPlaying defined above)
   const currentBeat = isThisPlaying ? transport.currentBeat % sequence.length : undefined;
 
-  // Beat offsets for playhead
-  const childBeatOffsets = useMemo(() => {
-    const offsets: number[] = [];
-    let acc = 0;
+  // Get children grouped by track
+  const childrenByTrack = useMemo(() => {
+    const byTrack = new Map<number, typeof sequence.children>();
     for (const child of sequence.children) {
-      offsets.push(acc);
-      acc += patterns[child.patternId]?.length ?? 0;
+      const track = child.track ?? 0;
+      if (!byTrack.has(track)) {
+        byTrack.set(track, []);
+      }
+      byTrack.get(track)!.push(child);
     }
-    return offsets;
-  }, [sequence.children, patterns]);
+    return byTrack;
+  }, [sequence.children]);
 
-  // Child refs for HorizontalDragList
-  const slotIdsRef = useRef<string[]>([]);
+  // Beat offsets for playhead (per track)
+  const beatOffsetsByTrack = useMemo(() => {
+    const result = new Map<number, number[]>();
+    for (const [track, children] of childrenByTrack) {
+      const offsets: number[] = [];
+      let acc = 0;
+      for (const child of children) {
+        offsets.push(acc);
+        acc += patterns[child.patternId]?.length ?? 0;
+      }
+      result.set(track, offsets);
+    }
+    return result;
+  }, [childrenByTrack, patterns]);
+
+  // Child refs for HorizontalDragList (per track)
+  const slotIdsByTrackRef = useRef<Map<number, string[]>>(new Map());
   const slotIdCounterRef = useRef(0);
 
-  const childRefs: ChildRef[] = useMemo(() => {
-    const currentChildren = sequence.children;
-    const prevIds = slotIdsRef.current;
+  const childRefsByTrack = useMemo(() => {
+    const result = new Map<number, ChildRef[]>();
 
-    if (currentChildren.length > prevIds.length) {
-      const newIds = [...prevIds];
-      for (let i = prevIds.length; i < currentChildren.length; i++) {
-        newIds.push(`slot-${slotIdCounterRef.current++}`);
+    for (let track = 0; track < trackCount; track++) {
+      const trackChildren = childrenByTrack.get(track) || [];
+      const prevIds = slotIdsByTrackRef.current.get(track) || [];
+
+      let newIds: string[];
+      if (trackChildren.length > prevIds.length) {
+        newIds = [...prevIds];
+        for (let i = prevIds.length; i < trackChildren.length; i++) {
+          newIds.push(`slot-${slotIdCounterRef.current++}`);
+        }
+      } else if (trackChildren.length < prevIds.length) {
+        newIds = prevIds.slice(0, trackChildren.length);
+      } else {
+        newIds = prevIds;
       }
-      slotIdsRef.current = newIds;
-    } else if (currentChildren.length < prevIds.length) {
-      slotIdsRef.current = prevIds.slice(0, currentChildren.length);
+
+      slotIdsByTrackRef.current.set(track, newIds);
+
+      result.set(track, trackChildren.map((child, idx) => ({
+        id: newIds[idx],
+        childId: child.patternId,
+      })));
     }
 
-    return currentChildren.map((child, idx) => ({
-      id: slotIdsRef.current[idx],
-      childId: child.patternId,
-    }));
-  }, [sequence.children]);
+    return result;
+  }, [childrenByTrack, trackCount]);
 
   // Native drag for arrangement timeline
   const handleNativeDragStart = (e: React.DragEvent) => {
@@ -273,25 +317,28 @@ function Container({ sequence, isFirst }: ContainerProps) {
     e.dataTransfer.effectAllowed = 'copy';
   };
 
-  // Handle reordering
-  const handleReorder = useCallback((reorderedItems: ChildRef[]) => {
-    slotIdsRef.current = reorderedItems.map(item => item.id);
-    // Map back to SequenceChild objects, preserving enabled state
-    const reorderedChildren = reorderedItems.map(item => {
-      const originalChild = sequence.children.find(c => c.patternId === item.childId);
-      return originalChild || { patternId: item.childId, enabled: true };
-    });
-    setSequenceChildren(sequence.id, reorderedChildren);
-  }, [sequence.id, sequence.children, setSequenceChildren]);
+  // Handle reordering within a track
+  const handleReorderTrack = useCallback((track: number, reorderedItems: ChildRef[]) => {
+    const newIds = reorderedItems.map(item => item.id);
+    slotIdsByTrackRef.current.set(track, newIds);
 
-  // Handle native drops from palette
-  const handleDrop = useCallback((e: React.DragEvent) => {
+    // Map back to SequenceChild objects, preserving enabled state and track
+    const trackChildren = childrenByTrack.get(track) || [];
+    const reorderedChildren = reorderedItems.map(item => {
+      const originalChild = trackChildren.find(c => c.patternId === item.childId);
+      return originalChild || { patternId: item.childId, enabled: false, track };
+    });
+    setSequenceTrackChildren(sequence.id, track, reorderedChildren);
+  }, [sequence.id, childrenByTrack, setSequenceTrackChildren]);
+
+  // Handle native drops from palette to a specific track
+  const handleDropToTrack = useCallback((track: number, e: React.DragEvent) => {
     e.preventDefault();
     const patternId = e.dataTransfer.getData('patternId');
     if (patternId && patterns[patternId]) {
-      addToSequence(sequence.id, patternId);
+      addToSequenceAtTrack(sequence.id, patternId, track);
     }
-  }, [sequence.id, patterns, addToSequence]);
+  }, [sequence.id, patterns, addToSequenceAtTrack]);
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -358,6 +405,15 @@ function Container({ sequence, isFirst }: ContainerProps) {
         </div>
         <div className="flex items-center gap-2">
           <button
+            onClick={handleAddTrack}
+            className="px-2 py-0.5 text-xs rounded flex items-center gap-1 transition-colors hover:bg-white/10"
+            style={{ color: 'rgba(140, 160, 200, 0.6)' }}
+            title="Add track"
+          >
+            <Plus className="w-3 h-3" />
+            Track
+          </button>
+          <button
             onClick={handlePlayToggle}
             className="p-1 transition-all duration-200"
             style={{ color: isThisPlaying ? colors.primary : isSelected ? colors.primary : 'rgba(140, 160, 200, 0.5)' }}
@@ -380,57 +436,103 @@ function Container({ sequence, isFirst }: ContainerProps) {
         </div>
       </div>
 
-      {/* Droppable sequence area */}
+      {/* Multi-track sequence area */}
       <div
-        onClick={() => setSelectedItemIndex(null)}
-        onDrop={handleDrop}
-        onDragOver={handleDragOver}
+        onClick={() => setSelectedItem(null)}
+        className="p-3"
       >
-        <HorizontalDragList
-          items={childRefs}
-          onReorder={handleReorder}
-          className="flex items-center min-w-max p-4 min-h-[100px] overflow-x-auto"
-          itemClassName="flex-shrink-0"
-          emptyState={
-            <div
-              className="h-20 border-2 border-dashed rounded-lg flex items-center justify-center w-full"
-              style={{ borderColor: 'rgba(100, 140, 200, 0.15)' }}
-            >
-              <p style={{ color: 'rgba(140, 160, 200, 0.4)' }} className="text-sm">Drag patterns here</p>
-            </div>
-          }
-          renderItem={(item, index, isDragging) => {
-            const pattern = patterns[item.childId];
-            if (!pattern) return null;
-            const childEnabled = sequence.children[index]?.enabled ?? true;
+        {/* Track rows */}
+        <div className="space-y-1">
+          {Array.from({ length: trackCount }, (_, trackIndex) => {
+            const trackChildRefs = childRefsByTrack.get(trackIndex) || [];
+            const trackChildren = childrenByTrack.get(trackIndex) || [];
+            const trackBeatOffsets = beatOffsetsByTrack.get(trackIndex) || [];
 
             return (
               <div
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedItemIndex(index);
-                }}
-                onContextMenu={(e) => handleContextMenu(e, index)}
-                className={`cursor-grab active:cursor-grabbing rounded-sm flex ${isDragging ? 'opacity-90 shadow-lg' : ''}`}
-                style={{
-                  outline: selectedItemIndex === index ? `2px solid ${colors.primary}` : 'none',
-                  outlineOffset: '1px',
-                }}
+                key={trackIndex}
+                className="flex items-center gap-2"
+                onDrop={(e) => handleDropToTrack(trackIndex, e)}
+                onDragOver={handleDragOver}
               >
-                <PatternBlock
-                  pattern={pattern}
-                  patterns={patterns}
-                  currentBeat={currentBeat}
-                  patternStartBeat={childBeatOffsets[index]}
-                  showLabel={false}
-                  size="medium"
-                  enabled={childEnabled}
-                  onHitClick={() => toggleChildEnabled(sequence.id, index)}
-                />
+                {/* Track label */}
+                <div
+                  className="w-8 h-8 flex items-center justify-center text-xs font-medium rounded"
+                  style={{
+                    backgroundColor: 'rgba(100, 140, 200, 0.1)',
+                    color: 'rgba(140, 160, 200, 0.6)',
+                  }}
+                  title={`Track ${trackIndex + 1}`}
+                >
+                  T{trackIndex + 1}
+                </div>
+
+                {/* Track content */}
+                <div className="flex-1 min-h-[40px]">
+                  <HorizontalDragList
+                    items={trackChildRefs}
+                    onReorder={(items) => handleReorderTrack(trackIndex, items)}
+                    className="flex items-center min-w-max min-h-[40px] overflow-x-auto"
+                    itemClassName="flex-shrink-0"
+                    emptyState={
+                      <div
+                        className="h-8 border border-dashed rounded flex items-center justify-center flex-1"
+                        style={{ borderColor: 'rgba(100, 140, 200, 0.15)', minWidth: '100px' }}
+                      >
+                        <p style={{ color: 'rgba(140, 160, 200, 0.3)' }} className="text-xs">Drop here</p>
+                      </div>
+                    }
+                    renderItem={(item, index, isDragging) => {
+                      const pattern = patterns[item.childId];
+                      if (!pattern) return null;
+                      const childEnabled = trackChildren[index]?.enabled ?? false;
+                      const isItemSelected = selectedItem?.track === trackIndex && selectedItem?.index === index;
+
+                      return (
+                        <div
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedItem({ track: trackIndex, index });
+                          }}
+                          onContextMenu={(e) => handleContextMenu(e, trackIndex, index)}
+                          className={`cursor-grab active:cursor-grabbing rounded-sm flex ${isDragging ? 'opacity-90 shadow-lg' : ''}`}
+                          style={{
+                            outline: isItemSelected ? `2px solid ${colors.primary}` : 'none',
+                            outlineOffset: '1px',
+                          }}
+                        >
+                          <PatternBlock
+                            pattern={pattern}
+                            patterns={patterns}
+                            currentBeat={currentBeat}
+                            patternStartBeat={trackBeatOffsets[index]}
+                            showLabel={false}
+                            size="medium"
+                            enabled={childEnabled}
+                            onHitClick={() => toggleChildEnabledAtTrack(sequence.id, trackIndex, index)}
+                          />
+                        </div>
+                      );
+                    }}
+                  />
+                </div>
+
+                {/* Remove track button (only show if more than 1 track) */}
+                {trackCount > 1 && (
+                  <button
+                    onClick={(e) => handleRemoveTrack(e, trackIndex)}
+                    className="w-5 h-5 flex items-center justify-center rounded opacity-0 hover:opacity-100 transition-opacity"
+                    style={{ backgroundColor: 'rgba(200, 100, 100, 0.2)' }}
+                    title="Remove track"
+                  >
+                    <X className="w-3 h-3" style={{ color: 'rgba(200, 100, 100, 0.8)' }} />
+                  </button>
+                )}
               </div>
             );
-          }}
-        />
+          })}
+        </div>
+
       </div>
 
       {/* Context menu */}

@@ -1,8 +1,8 @@
 'use client';
 
 import { useMemo } from 'react';
-import { Pattern, isAtomPattern, isSequencePattern } from '@/lib/types';
-import { flattenPattern, FlatAtom } from '@/lib/patternUtils';
+import { Pattern, AtomType, isAtomPattern, isSequencePattern } from '@/lib/types';
+import { flattenPattern, flattenPatternByTrack, getTrackCount, FlatAtom } from '@/lib/patternUtils';
 import { getLevelColors } from '@/lib/levelColors';
 
 interface BeatSquareProps {
@@ -11,10 +11,11 @@ interface BeatSquareProps {
   isPlaying: boolean; // Currently being played
   size: 'small' | 'medium';
   levelNumber: number;
+  atomType?: AtomType;
   onClick?: () => void;
 }
 
-function BeatSquare({ enabled, length, isPlaying, size, levelNumber, onClick }: BeatSquareProps) {
+function BeatSquare({ enabled, length, isPlaying, size, levelNumber, atomType = 'hit', onClick }: BeatSquareProps) {
   const unitSize = size === 'small' ? 16 : 28;
   const width = length * unitSize;
   const height = unitSize;
@@ -29,17 +30,59 @@ function BeatSquare({ enabled, length, isPlaying, size, levelNumber, onClick }: 
     return isPlaying ? colors.beatActive : colors.beatBase;
   };
 
+  // Get subdivision indicator style
+  const getSubdivisionStyle = () => {
+    if (atomType === 'hit') return {};
+
+    const stripeColor = enabled ? 'rgba(255,255,255,0.3)' : 'rgba(255,255,255,0.15)';
+    const stripeCount = atomType === 'quad' ? 4 : atomType === 'triplet' ? 3 : 2;
+
+    // Create diagonal stripe pattern
+    return {
+      backgroundImage: `repeating-linear-gradient(
+        45deg,
+        transparent,
+        transparent ${height / stripeCount / 2}px,
+        ${stripeColor} ${height / stripeCount / 2}px,
+        ${stripeColor} ${height / stripeCount}px
+      )`,
+    };
+  };
+
+  // Get subdivision label
+  const getSubdivisionLabel = () => {
+    if (atomType === 'subdivide') return '2';
+    if (atomType === 'triplet') return '3';
+    if (atomType === 'quad') return '4';
+    return null;
+  };
+
+  const subdivisionLabel = getSubdivisionLabel();
+
   return (
     <div
-      className={`rounded-sm transition-colors duration-100 ${onClick ? 'cursor-pointer hover:opacity-80' : ''}`}
+      className={`rounded-sm transition-colors duration-100 ${onClick ? 'cursor-pointer hover:opacity-80' : ''} relative overflow-hidden`}
       style={{
         width: Math.max(width, unitSize),
         height,
         minWidth: unitSize,
         backgroundColor: getBackgroundColor(),
+        ...getSubdivisionStyle(),
       }}
       onClick={onClick}
-    />
+    >
+      {subdivisionLabel && (
+        <span
+          className="absolute inset-0 flex items-center justify-center text-xs font-bold"
+          style={{
+            color: enabled ? 'rgba(255,255,255,0.7)' : 'rgba(255,255,255,0.3)',
+            fontSize: size === 'small' ? '10px' : '12px',
+          }}
+        >
+          {subdivisionLabel}×
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -115,6 +158,7 @@ export function PatternBlock({
             isPlaying={index === playingIndex}
             size={size}
             levelNumber={pattern.level}
+            atomType={atom.atomType}
             onClick={onHitClick ? () => onHitClick(index) : undefined}
           />
         ))}
@@ -124,6 +168,33 @@ export function PatternBlock({
 
   // With label (in palette) - show wrapper with padding and border
   const padding = 6;
+
+  // For multi-track patterns, get atoms grouped by track
+  const trackCount = getTrackCount(pattern);
+  const atomsByTrack = useMemo(() => {
+    if (trackCount > 1) {
+      return flattenPatternByTrack(pattern, patterns);
+    }
+    // Single track - use the existing atoms
+    return new Map([[0, atoms]]);
+  }, [pattern, patterns, trackCount, atoms]);
+
+  // Get playing index for a specific track's atoms
+  const getPlayingIndexForTrack = (trackAtoms: FlatAtom[]): number => {
+    if (currentBeat === undefined) return -1;
+
+    const relativeBeat = currentBeat - patternStartBeat;
+    if (relativeBeat < 0 || relativeBeat >= pattern.length) return -1;
+
+    let accumulatedBeat = 0;
+    for (let i = 0; i < trackAtoms.length; i++) {
+      if (relativeBeat >= accumulatedBeat && relativeBeat < accumulatedBeat + trackAtoms[i].length) {
+        return i;
+      }
+      accumulatedBeat += trackAtoms[i].length;
+    }
+    return -1;
+  };
 
   return (
     <div
@@ -136,18 +207,39 @@ export function PatternBlock({
         borderColor: getBorderColor(),
       }}
     >
-      {/* Hit visualization */}
-      <div className="flex items-center justify-center" style={{ gap }}>
-        {atoms.map((atom, index) => (
-          <BeatSquare
-            key={index}
-            enabled={atom.enabled}
-            length={atom.length}
-            isPlaying={index === playingIndex}
-            size={size}
-            levelNumber={pattern.level}
-          />
-        ))}
+      {/* Multi-track hit visualization */}
+      <div className="flex flex-col" style={{ gap: gap }}>
+        {Array.from({ length: trackCount }, (_, trackIndex) => {
+          const trackAtoms = atomsByTrack.get(trackIndex) || [];
+          const trackPlayingIndex = getPlayingIndexForTrack(trackAtoms);
+          return (
+            <div key={trackIndex} className="flex items-center justify-center" style={{ gap }}>
+              {trackAtoms.length > 0 ? (
+                trackAtoms.map((atom, index) => (
+                  <BeatSquare
+                    key={index}
+                    enabled={atom.enabled}
+                    length={atom.length}
+                    isPlaying={index === trackPlayingIndex}
+                    size={size}
+                    levelNumber={pattern.level}
+                    atomType={atom.atomType}
+                  />
+                ))
+              ) : (
+                <div
+                  className="rounded-sm"
+                  style={{
+                    width: unitSize * 4,
+                    height: unitSize,
+                    backgroundColor: 'rgba(100, 140, 200, 0.1)',
+                    border: '1px dashed rgba(100, 140, 200, 0.2)',
+                  }}
+                />
+              )}
+            </div>
+          );
+        })}
       </div>
 
       {/* Label */}

@@ -1,6 +1,11 @@
 // Core types for Pattern Music
 
-export type AtomType = 'hit';
+// Atom types:
+// - 'hit': produces a sound
+// - 'subdivide': subdivides overlapping hits in tracks above into 2
+// - 'triplet': subdivides overlapping hits in tracks above into 3
+// - 'quad': subdivides overlapping hits in tracks above into 4
+export type AtomType = 'hit' | 'subdivide' | 'triplet' | 'quad';
 
 // Atom-specific data types
 export interface HitData {
@@ -10,10 +15,11 @@ export interface HitData {
 
 export type AtomData = HitData;
 
-// Sequence child - stores patternId and enabled state per instance
+// Sequence child - stores patternId, enabled state, and track per instance
 export interface SequenceChild {
   patternId: string;
   enabled: boolean;
+  track: number;  // Track index within pattern (0-based)
 }
 
 // Base pattern interface
@@ -35,7 +41,8 @@ export interface AtomPattern extends BasePattern {
 // Sequence pattern - ordered list of pattern references (sequential composition)
 export interface SequencePattern extends BasePattern {
   type: 'sequence';
-  children: SequenceChild[]; // Pattern refs with enabled state
+  children: SequenceChild[]; // Pattern refs with enabled state and track
+  trackCount: number;  // Number of tracks (default 1)
 }
 
 // Legacy compound pattern - for backwards compatibility

@@ -68,11 +68,13 @@ export function ArrangementTimeline({ height, onDragHandleMouseDown, isDragging 
     audioEngine.setTrackStates(effectiveStates);
   }, [tracks, getEffectiveTrackStates]);
 
-  // Calculate total timeline length
-  const maxBeat = Math.max(
-    32,
+  // Calculate total timeline length - always add extra space for extending
+  const contentMaxBeat = Math.max(
+    0,
     ...arrangement.map((item) => item.startBeat + item.duration)
   );
+  // Always provide at least 32 beats, plus 16 extra beats beyond content for extending
+  const maxBeat = Math.max(32, contentMaxBeat + 16);
   const totalWidth = maxBeat * PIXELS_PER_BEAT;
 
   // Generate ruler marks

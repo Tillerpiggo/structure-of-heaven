@@ -27,6 +27,7 @@ export const PRIMITIVE_HIT_ID = 'primitive-hit';
 export const PRIMITIVE_SUBDIVIDE_ID = 'primitive-subdivide';
 export const PRIMITIVE_TRIPLET_ID = 'primitive-triplet';
 export const PRIMITIVE_QUAD_ID = 'primitive-quad';
+export const PRIMITIVE_EVERY_OTHER_ID = 'primitive-every-other';
 
 // Create default primitive atom
 // visualLength controls rendering width, temporalLength controls audio timing
@@ -58,6 +59,7 @@ const defaultPrimitives: AtomPattern[] = [
   createPrimitiveAtom(PRIMITIVE_SUBDIVIDE_ID, 'Subdivide (2x)', 4, 1, 'subdivide'),
   createPrimitiveAtom(PRIMITIVE_TRIPLET_ID, 'Triplet (3x)', 4, 1, 'triplet'),
   createPrimitiveAtom(PRIMITIVE_QUAD_ID, 'Quad (4x)', 4, 1, 'quad'),
+  createPrimitiveAtom(PRIMITIVE_EVERY_OTHER_ID, 'Every Other', 4, 1, 'everyOther'),
 ];
 
 // Default Level 0
@@ -100,6 +102,7 @@ function createNewProject(name: string): Project {
       bpm: 120,
       currentBeat: 0,
       loopEnabled: true,
+      currentLoopIteration: 0,
     },
   };
 }
@@ -233,6 +236,11 @@ interface PatternStore {
   setBpm: (bpm: number) => void;
   setCurrentBeat: (beat: number) => void;
   toggleLoop: () => void;
+  setCurrentLoopIteration: (iteration: number) => void;
+
+  // Actions - Every Other (loop-based gating)
+  toggleEveryOtherGate: (sequenceId: string, childIndex: number, gateIndex: number) => void;
+  toggleEveryOtherGateAtTrack: (sequenceId: string, track: number, trackChildIndex: number, gateIndex: number) => void;
 
   // Actions - Focus
   setFocusedArea: (area: 'canvas' | 'arrangement') => void;
@@ -304,6 +312,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     bpm: 120,
     currentBeat: 0,
     loopEnabled: true,
+    currentLoopIteration: 0,
   },
 
   selection: {
@@ -331,7 +340,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
         levels: project.levels,
         arrangement: project.arrangement,
         tracks: project.tracks,
-        transport: { ...project.transport, isPlaying: false, currentBeat: 0 },
+        transport: { ...project.transport, isPlaying: false, currentBeat: 0, currentLoopIteration: 0 },
       });
     } else {
       set({
@@ -419,6 +428,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
         bpm: 120,
         currentBeat: 0,
         loopEnabled: true,
+        currentLoopIteration: 0,
       },
       selection: {
         selectedLevelId: null,
@@ -683,8 +693,18 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     const groupId = repeatCount > 1 ? uuidv4() : undefined;
     const newChildren = [...sequence.children];
 
+    // Check if this is an everyOther primitive - initialize gate states
+    const isEveryOther = isAtomPattern(child) && child.atomType === 'everyOther';
+
     for (let i = 0; i < repeatCount; i++) {
-      const newChild: SequenceChild = { patternId, enabled: false, track: 0, groupId };
+      const newChild: SequenceChild = {
+        patternId,
+        enabled: false,
+        track: 0,
+        groupId,
+        // Initialize everyOtherGates for everyOther primitives
+        ...(isEveryOther ? { everyOtherGates: [true, true, true, true] as [boolean, boolean, boolean, boolean] } : {}),
+      };
       if (index !== undefined && index >= 0 && index <= newChildren.length) {
         newChildren.splice(index + i, 0, newChild);
       } else {
@@ -826,13 +846,23 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     const repeatCount = child.level === 0 ? 4 : 1;
     const groupId = repeatCount > 1 ? uuidv4() : undefined;
 
+    // Check if this is an everyOther primitive - initialize gate states
+    const isEveryOther = isAtomPattern(child) && child.atomType === 'everyOther';
+
     // Get children for this track
     const trackChildren = sequence.children.filter(c => (c.track ?? 0) === track);
     const otherChildren = sequence.children.filter(c => (c.track ?? 0) !== track);
 
     // Insert copies at index within track
     for (let i = 0; i < repeatCount; i++) {
-      const newChild: SequenceChild = { patternId, enabled: false, track, groupId };
+      const newChild: SequenceChild = {
+        patternId,
+        enabled: false,
+        track,
+        groupId,
+        // Initialize everyOtherGates for everyOther primitives
+        ...(isEveryOther ? { everyOtherGates: [true, true, true, true] as [boolean, boolean, boolean, boolean] } : {}),
+      };
       if (index !== undefined && index >= 0 && index <= trackChildren.length) {
         trackChildren.splice(index + i, 0, newChild);
       } else {
@@ -1143,6 +1173,74 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     get()._syncToProject();
   },
 
+  setCurrentLoopIteration: (iteration) => {
+    set({
+      transport: { ...get().transport, currentLoopIteration: iteration },
+    });
+  },
+
+  // Every Other (loop-based gating) actions
+  toggleEveryOtherGate: (sequenceId, childIndex, gateIndex) => {
+    const { patterns } = get();
+    const sequence = patterns[sequenceId];
+    if (!sequence || !isSequencePattern(sequence)) return;
+    if (childIndex < 0 || childIndex >= sequence.children.length) return;
+    if (gateIndex < 0 || gateIndex > 3) return;
+
+    const child = sequence.children[childIndex];
+    const currentGates = child.everyOtherGates ?? [true, true, true, true];
+    const newGates: [boolean, boolean, boolean, boolean] = [...currentGates];
+    newGates[gateIndex] = !newGates[gateIndex];
+
+    const newChildren = [...sequence.children];
+    newChildren[childIndex] = { ...child, everyOtherGates: newGates };
+
+    const updatedSequence: SequencePattern = {
+      ...sequence,
+      children: newChildren,
+    };
+
+    set({ patterns: { ...patterns, [sequenceId]: updatedSequence } });
+    get().invalidateCache(sequenceId);
+    get()._syncToProject();
+  },
+
+  // Toggle everyOther gate at a specific track and track-local index
+  toggleEveryOtherGateAtTrack: (sequenceId, track, trackChildIndex, gateIndex) => {
+    const { patterns } = get();
+    const sequence = patterns[sequenceId];
+    if (!sequence || !isSequencePattern(sequence)) return;
+    if (gateIndex < 0 || gateIndex > 3) return;
+
+    const trackChildren = sequence.children.filter(c => (c.track ?? 0) === track);
+    if (trackChildIndex < 0 || trackChildIndex >= trackChildren.length) return;
+
+    // Find the actual index in the full children array and update
+    let currentTrackIndex = 0;
+    const newChildren = sequence.children.map(child => {
+      if ((child.track ?? 0) === track) {
+        if (currentTrackIndex === trackChildIndex) {
+          currentTrackIndex++;
+          const currentGates = child.everyOtherGates ?? [true, true, true, true];
+          const newGates: [boolean, boolean, boolean, boolean] = [...currentGates];
+          newGates[gateIndex] = !newGates[gateIndex];
+          return { ...child, everyOtherGates: newGates };
+        }
+        currentTrackIndex++;
+      }
+      return child;
+    });
+
+    const updatedSequence: SequencePattern = {
+      ...sequence,
+      children: newChildren,
+    };
+
+    set({ patterns: { ...patterns, [sequenceId]: updatedSequence } });
+    get().invalidateCache(sequenceId);
+    get()._syncToProject();
+  },
+
   // Focus actions
   setFocusedArea: (area) => {
     set({
@@ -1283,7 +1381,8 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
         sourceTrack: number;  // Track within this sequence pattern
         startTime: number;
         endTime: number;
-        atomType: 'hit' | 'subdivide' | 'triplet' | 'quad';
+        atomType: 'hit' | 'subdivide' | 'triplet' | 'quad' | 'everyOther';
+        everyOtherGates?: [boolean, boolean, boolean, boolean];  // Gate states for everyOther
       }
 
       const internalEvents: InternalEvent[] = [];
@@ -1300,7 +1399,23 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
           // Use temporal length for timing calculations
           const childTemporalLength = getTemporalLength(childPattern);
 
-          if (child.enabled) {
+          // For everyOther atoms, we always add them to internalEvents (even if not enabled)
+          // so they can gate hits on lower tracks
+          if (atomType === 'everyOther') {
+            internalEvents.push({
+              event: {
+                time: offset,
+                type: 'beat',
+                track: 0,
+                data: { velocity: 0, duration: childTemporalLength },
+              },
+              sourceTrack: trackNum,
+              startTime: offset,
+              endTime: offset + childTemporalLength,
+              atomType: 'everyOther',
+              everyOtherGates: child.everyOtherGates ?? [true, true, true, true],
+            });
+          } else if (child.enabled) {
             // Pass enabled state to child compilation
             const childEvents = (get().compilePattern as (id: string, enabled?: boolean) => CompiledEvent[])(
               child.patternId,
@@ -1329,6 +1444,9 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
         e.atomType === 'subdivide' || e.atomType === 'triplet' || e.atomType === 'quad'
       );
 
+      // Apply everyOther gating: everyOther atoms on higher tracks gate hits on lower tracks
+      const everyOtherGates = internalEvents.filter(e => e.atomType === 'everyOther');
+
       // Process each subdivision
       const processedEvents: CompiledEvent[] = [];
       const hitEvents = internalEvents.filter(e => e.atomType === 'hit');
@@ -1341,9 +1459,35 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
           sub.endTime > hitEvent.startTime
         );
 
+        // Find any everyOther gates that overlap this hit (on higher track numbers)
+        const overlappingGates = everyOtherGates.filter(gate =>
+          gate.sourceTrack > hitEvent.sourceTrack &&
+          gate.startTime < hitEvent.endTime &&
+          gate.endTime > hitEvent.startTime
+        );
+
+        // Compute gate condition from overlapping everyOther atoms
+        // If multiple gates overlap, combine them (AND logic - only play if all gates allow)
+        let gateCondition: number[] | undefined;
+        if (overlappingGates.length > 0) {
+          // Start with all loop iterations allowed
+          let allowedIterations = [0, 1, 2, 3];
+          for (const gate of overlappingGates) {
+            const gates = gate.everyOtherGates ?? [true, true, true, true];
+            // Filter to only iterations where this gate is ON
+            allowedIterations = allowedIterations.filter(i => gates[i]);
+          }
+          if (allowedIterations.length < 4) {
+            gateCondition = allowedIterations;
+          }
+        }
+
         if (overlappingSubdivisions.length === 0) {
-          // No subdivisions, add the event as-is
-          processedEvents.push(hitEvent.event);
+          // No subdivisions, add the event (possibly with gate condition)
+          processedEvents.push({
+            ...hitEvent.event,
+            ...(gateCondition ? { gateCondition } : {}),
+          });
         } else {
           // Apply the subdivision with the highest multiplier
           let multiplier = 1;
@@ -1365,6 +1509,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
                 ...hitEvent.event.data,
                 duration: subdividedDuration,
               },
+              ...(gateCondition ? { gateCondition } : {}),
             });
           }
         }

@@ -134,6 +134,12 @@ class AudioEngine {
   private currentBeatCallback: ((beat: number) => void) | null = null;
   private beatUpdateInterval: number | null = null;
 
+  // Loop iteration tracking for everyOther gating
+  private loopIteration = 0;
+  private lastBeatPosition = 0;
+  private loopLength = 0;
+  private loopIterationCallback: ((iteration: number) => void) | null = null;
+
   async initialize() {
     if (this.isInitialized) return;
 
@@ -205,19 +211,39 @@ class AudioEngine {
     this.currentBeatCallback = callback;
   }
 
+  setLoopIterationCallback(callback: (iteration: number) => void) {
+    this.loopIterationCallback = callback;
+  }
+
+  getCurrentLoopIteration(): number {
+    return this.loopIteration;
+  }
+
   private startBeatTracking() {
     if (this.beatUpdateInterval !== null) {
       clearInterval(this.beatUpdateInterval);
     }
 
     this.beatUpdateInterval = window.setInterval(() => {
-      if (Tone.getTransport().state === 'started' && this.currentBeatCallback) {
+      if (Tone.getTransport().state === 'started') {
         // Use ticks for accurate beat position that matches event scheduling
         const transport = Tone.getTransport();
         const ticks = transport.ticks;
         const ppq = transport.PPQ; // Pulses per quarter note (default 192)
         const currentBeat = ticks / ppq;
-        this.currentBeatCallback(currentBeat);
+
+        // Detect loop wrap-around (currentBeat suddenly less than lastBeat by a significant amount)
+        if (this.loopLength > 0 && this.lastBeatPosition > currentBeat && (this.lastBeatPosition - currentBeat) > this.loopLength * 0.5) {
+          this.loopIteration = (this.loopIteration + 1) % 4;
+          if (this.loopIterationCallback) {
+            this.loopIterationCallback(this.loopIteration);
+          }
+        }
+        this.lastBeatPosition = currentBeat;
+
+        if (this.currentBeatCallback) {
+          this.currentBeatCallback(currentBeat);
+        }
       }
     }, 50); // Update every 50ms for smooth animation
   }
@@ -233,6 +259,9 @@ class AudioEngine {
     this.clearScheduledEvents();
 
     const transport = Tone.getTransport();
+
+    // Store loop length for iteration tracking
+    this.loopLength = loopLength ?? 0;
 
     if (loopEnabled && loopLength && loopLength > 0) {
       transport.loop = true;
@@ -263,7 +292,15 @@ class AudioEngine {
         const { synth, type } = this.getTrackSynth(trackIndex);
         const config = INSTRUMENT_CONFIGS[type];
 
+        // Capture gateCondition for closure
+        const gateCondition = event.gateCondition;
+
         const eventId = transport.schedule((time) => {
+          // Check gateCondition - only play if current loop iteration is allowed
+          if (gateCondition && !gateCondition.includes(this.loopIteration)) {
+            return; // Skip this event for this loop iteration
+          }
+
           // Handle different synth types
           if (synth instanceof Tone.NoiseSynth) {
             synth.triggerAttackRelease(event.data.duration, time);
@@ -298,6 +335,14 @@ class AudioEngine {
     Tone.getTransport().stop();
     Tone.getTransport().position = 0;
     this.stopBeatTracking();
+
+    // Reset loop iteration
+    this.loopIteration = 0;
+    this.lastBeatPosition = 0;
+    if (this.loopIterationCallback) {
+      this.loopIterationCallback(0);
+    }
+
     if (this.currentBeatCallback) {
       this.currentBeatCallback(0);
     }

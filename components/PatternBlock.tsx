@@ -5,6 +5,66 @@ import { Pattern, AtomType, isAtomPattern, isSequencePattern } from '@/lib/types
 import { flattenPattern, flattenPatternByTrack, getTrackCount, FlatAtom } from '@/lib/patternUtils';
 import { getLevelColors } from '@/lib/levelColors';
 
+// EveryOther component - shows 4 toggleable gate squares
+interface EveryOtherSquareProps {
+  gateStates: [boolean, boolean, boolean, boolean];
+  isPlaying: boolean;
+  currentLoopIndex?: number;
+  size: 'small' | 'medium';
+  levelNumber: number;
+  onToggleGate?: (index: number) => void;
+}
+
+export function EveryOtherSquare({
+  gateStates,
+  isPlaying,
+  currentLoopIndex,
+  size,
+  levelNumber,
+  onToggleGate,
+}: EveryOtherSquareProps) {
+  const unitSize = size === 'small' ? 16 : 28;
+  const width = 4 * unitSize; // Same width as a 4-length hit
+  const height = unitSize;
+  const miniSquareSize = (width - 6) / 4; // 4 squares with small gaps
+
+  const colors = useMemo(() => getLevelColors(levelNumber), [levelNumber]);
+
+  return (
+    <div
+      className="rounded-sm flex items-center justify-center gap-0.5 px-0.5"
+      style={{
+        width,
+        height,
+        backgroundColor: 'rgba(100, 80, 160, 0.2)', // Distinct purple tint for everyOther
+        border: '1px solid rgba(140, 120, 200, 0.3)',
+      }}
+    >
+      {gateStates.map((isOn, index) => {
+        const isCurrentLoop = isPlaying && currentLoopIndex === index;
+        return (
+          <div
+            key={index}
+            className={`rounded-sm transition-all duration-100 ${onToggleGate ? 'cursor-pointer hover:opacity-80' : ''}`}
+            style={{
+              width: miniSquareSize,
+              height: height - 4,
+              backgroundColor: isOn
+                ? (isCurrentLoop ? colors.beatActive : colors.beatBase)
+                : (isCurrentLoop ? 'rgba(140, 120, 200, 0.4)' : 'rgba(100, 80, 160, 0.15)'),
+              boxShadow: isCurrentLoop ? `0 0 6px ${colors.primary}` : 'none',
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleGate?.(index);
+            }}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
 interface BeatSquareProps {
   enabled: boolean;
   length: number;
@@ -13,14 +73,43 @@ interface BeatSquareProps {
   levelNumber: number;
   atomType?: AtomType;
   onClick?: () => void;
+  // EveryOther specific props
+  everyOtherGates?: [boolean, boolean, boolean, boolean];
+  currentLoopIndex?: number;
+  onEveryOtherGateToggle?: (index: number) => void;
 }
 
-function BeatSquare({ enabled, length, isPlaying, size, levelNumber, atomType = 'hit', onClick }: BeatSquareProps) {
+function BeatSquare({
+  enabled,
+  length,
+  isPlaying,
+  size,
+  levelNumber,
+  atomType = 'hit',
+  onClick,
+  everyOtherGates,
+  currentLoopIndex,
+  onEveryOtherGateToggle,
+}: BeatSquareProps) {
   const unitSize = size === 'small' ? 16 : 28;
   const width = length * unitSize;
   const height = unitSize;
 
   const colors = useMemo(() => getLevelColors(levelNumber), [levelNumber]);
+
+  // Render EveryOtherSquare for everyOther atom type
+  if (atomType === 'everyOther') {
+    return (
+      <EveryOtherSquare
+        gateStates={everyOtherGates ?? [true, true, true, true]}
+        isPlaying={isPlaying}
+        currentLoopIndex={currentLoopIndex}
+        size={size}
+        levelNumber={levelNumber}
+        onToggleGate={onEveryOtherGateToggle}
+      />
+    );
+  }
 
   // Get background color based on enabled state and playing state
   const getBackgroundColor = () => {
@@ -97,6 +186,11 @@ interface PatternBlockProps {
   onPlay?: () => void;
   onHitClick?: (index: number) => void; // Callback when a hit is clicked
   enabled?: boolean; // Enabled state from parent sequence (defaults to true)
+  viewLevel?: number; // The level we're viewing FROM (for miniature rendering)
+  // EveryOther specific props (for when this block is an everyOther primitive)
+  everyOtherGates?: [boolean, boolean, boolean, boolean];
+  currentLoopIndex?: number;
+  onEveryOtherGateToggle?: (gateIndex: number) => void;
 }
 
 export function PatternBlock({
@@ -110,6 +204,10 @@ export function PatternBlock({
   onPlay,
   onHitClick,
   enabled = true,
+  viewLevel,
+  everyOtherGates,
+  currentLoopIndex,
+  onEveryOtherGateToggle,
 }: PatternBlockProps) {
   // Flatten pattern to get sequence of atoms
   const atoms = useMemo(
@@ -146,8 +244,64 @@ export function PatternBlock({
   const unitSize = size === 'small' ? 16 : 28;
   const gap = size === 'small' ? 1 : 2;
 
+  // Check if we should render in miniature mode
+  // Only miniaturize sequence patterns, not primitives (Level 0 atoms should always render full size)
+  const shouldRenderMiniature = viewLevel !== undefined &&
+    viewLevel > pattern.level &&
+    isSequencePattern(pattern);
+  const levelDifference = shouldRenderMiniature ? viewLevel - pattern.level : 0;
+  const scaleFactor = shouldRenderMiniature ? Math.pow(2, levelDifference) : 1;
+
   // When showLabel is false (inside containers), render minimal - just the squares
   if (!showLabel) {
+    // Miniature mode: render compressed pattern with tiny rectangles inside
+    if (shouldRenderMiniature && scaleFactor > 1) {
+      // The visual width should be pattern.length / scaleFactor * unitSize
+      // For a 16-beat L1 pattern viewed from L2: 16/4 = 4 beats wide
+      const miniWidth = (pattern.length / scaleFactor) * unitSize;
+      const miniHeight = unitSize;
+
+      // Get the flattened atoms to show in miniature
+      const miniAtoms = flattenPattern(pattern, patterns, enabled, 0);
+
+      return (
+        <div
+          className={`inline-flex items-center justify-center rounded-sm ${className}`}
+          style={{
+            width: Math.max(miniWidth, unitSize),
+            height: miniHeight,
+            backgroundColor: colors.bgTint,
+            border: `1px solid ${colors.border}`,
+            position: 'relative',
+            overflow: 'hidden',
+          }}
+        >
+          {/* Render mini rectangles representing the pattern structure - no gaps for proper alignment */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              width: '100%',
+              height: '100%',
+            }}
+          >
+            {miniAtoms.map((atom, i) => (
+              <div
+                key={i}
+                style={{
+                  flex: atom.length,
+                  height: '100%',
+                  backgroundColor: atom.enabled ? colors.beatBase : colors.bgTint,
+                  borderRight: i < miniAtoms.length - 1 ? `1px solid ${colors.border}` : 'none',
+                }}
+              />
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    // Normal rendering
     return (
       <div className={`inline-flex items-center ${className}`} style={{ gap }}>
         {atoms.map((atom, index) => (
@@ -160,6 +314,10 @@ export function PatternBlock({
             levelNumber={pattern.level}
             atomType={atom.atomType}
             onClick={onHitClick ? () => onHitClick(index) : undefined}
+            // EveryOther specific props
+            everyOtherGates={atom.atomType === 'everyOther' ? everyOtherGates : undefined}
+            currentLoopIndex={atom.atomType === 'everyOther' ? currentLoopIndex : undefined}
+            onEveryOtherGateToggle={atom.atomType === 'everyOther' ? onEveryOtherGateToggle : undefined}
           />
         ))}
       </div>
@@ -224,6 +382,9 @@ export function PatternBlock({
                     size={size}
                     levelNumber={pattern.level}
                     atomType={atom.atomType}
+                    // EveryOther: show default gates in palette view
+                    everyOtherGates={atom.atomType === 'everyOther' ? [true, true, true, true] : undefined}
+                    currentLoopIndex={atom.atomType === 'everyOther' ? currentLoopIndex : undefined}
                   />
                 ))
               ) : (

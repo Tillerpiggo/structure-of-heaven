@@ -3,7 +3,9 @@
 import { usePatternStore } from '@/lib/store';
 import { audioEngine } from '@/lib/audioEngine';
 import { useCallback, useState, useRef, useEffect, DragEvent, MouseEvent, useMemo } from 'react';
-import { getLevelColors } from '@/lib/levelColors';
+import { getLevelColors, LevelColors } from '@/lib/levelColors';
+import { flattenPattern, FlatAtom } from '@/lib/patternUtils';
+import { Pattern } from '@/lib/types';
 
 const PIXELS_PER_BEAT = 40;
 const RULER_HEIGHT = 24;
@@ -16,6 +18,121 @@ interface ArrangementTimelineProps {
   height: number;
   onDragHandleMouseDown: (e: React.MouseEvent) => void;
   isDragging: boolean;
+}
+
+interface ArrangementPatternBlockProps {
+  pattern: Pattern;
+  patterns: Record<string, Pattern>;
+  duration: number;
+  width: number;
+  height: number;
+  colors: LevelColors;
+}
+
+function ArrangementPatternBlock({ pattern, patterns, duration, width, height, colors }: ArrangementPatternBlockProps) {
+  const atoms = useMemo(() => flattenPattern(pattern, patterns), [pattern, patterns]);
+
+  const patternLength = pattern.length;
+  const isLooped = duration > patternLength;
+  const loopCount = Math.ceil(duration / patternLength);
+
+  // Calculate total beats in pattern
+  const totalBeats = atoms.reduce((sum, atom) => sum + atom.length, 0);
+
+  // If beats would be too small, render a simplified gradient
+  const beatsPerPixel = totalBeats / width;
+  const simplify = beatsPerPixel > 0.5; // If each beat is less than 2px
+
+  // Render single loop content
+  const renderLoopContent = (loopIndex: number, loopWidth: number) => {
+    if (simplify) {
+      // Simplified gradient for very small beats
+      const enabledCount = atoms.filter(a => a.enabled).length;
+      const density = enabledCount / atoms.length;
+      return (
+        <div
+          key={loopIndex}
+          style={{
+            flex: pattern.length,
+            height: '100%',
+            background: `linear-gradient(90deg, ${colors.beatBase} ${density * 100}%, ${colors.restBase} 100%)`,
+            borderRadius: 2,
+            opacity: 0.8,
+          }}
+        />
+      );
+    }
+
+    return (
+      <div
+        key={loopIndex}
+        style={{
+          display: 'flex',
+          gap: 1,
+          flex: pattern.length,
+          height: '100%',
+        }}
+      >
+        {atoms.map((atom, i) => (
+          <div
+            key={i}
+            style={{
+              flex: atom.length,
+              minWidth: 2,
+              backgroundColor: atom.enabled ? colors.beatBase : colors.restBase,
+              borderRadius: 2,
+              opacity: atom.enabled ? 1 : 0.4,
+            }}
+          />
+        ))}
+      </div>
+    );
+  };
+
+  // Limit rendered loops for performance
+  const maxLoops = Math.min(loopCount, 10);
+
+  return (
+    <div style={{ display: 'flex', gap: 1, height: '100%', padding: '2px 4px', position: 'relative' }}>
+      {Array.from({ length: maxLoops }, (_, i) => {
+        const loopWidth = (pattern.length / duration) * width;
+        return (
+          <div key={i} style={{ display: 'flex', flex: pattern.length, position: 'relative' }}>
+            {renderLoopContent(i, loopWidth)}
+            {/* Loop boundary line */}
+            {isLooped && i > 0 && (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: 0,
+                  top: 0,
+                  height: '100%',
+                  width: 1,
+                  background: colors.border,
+                  opacity: 0.5,
+                }}
+              />
+            )}
+            {/* Loop bracket indicator */}
+            {isLooped && i > 0 && (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: 2,
+                  top: -1,
+                  width: 6,
+                  height: 6,
+                  borderLeft: `1px solid ${colors.text}`,
+                  borderTop: `1px solid ${colors.text}`,
+                  opacity: 0.5,
+                }}
+              />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 export function ArrangementTimeline({ height, onDragHandleMouseDown, isDragging }: ArrangementTimelineProps) {
@@ -592,10 +709,20 @@ export function ArrangementTimeline({ height, onDragHandleMouseDown, isDragging 
                 // Get level-based colors
                 const colors = getLevelColors(pattern.level);
 
+                // Calculate loop info
+                const patternLength = pattern.length;
+                const isLooped = item.duration > patternLength;
+                const loopCount = Math.ceil(item.duration / patternLength);
+                const loopIndicator = isLooped ? ` (${loopCount}x)` : '';
+
+                // Height for beat visualization (block height minus header)
+                const headerHeight = 18;
+                const beatHeight = TRACK_HEIGHT - 8 - headerHeight - 4; // 4px for padding
+
                 return (
                   <div
                     key={item.id}
-                    className={`absolute cursor-move rounded ${isDraggingItem && selectedItemId === item.id ? '' : 'transition-shadow duration-150'}`}
+                    className={`absolute cursor-move rounded overflow-hidden ${isDraggingItem && selectedItemId === item.id ? '' : 'transition-shadow duration-150'}`}
                     style={{
                       left,
                       top,
@@ -611,11 +738,24 @@ export function ArrangementTimeline({ height, onDragHandleMouseDown, isDragging 
                       setSelectedItemId(item.id);
                     }}
                   >
+                    {/* Pattern name header with loop count */}
                     <div
-                      className="px-2 py-1 text-xs truncate"
-                      style={{ color: colors.text }}
+                      className="px-2 text-xs truncate"
+                      style={{ color: colors.text, height: headerHeight, lineHeight: `${headerHeight}px` }}
                     >
-                      {pattern.name}
+                      {pattern.name}{loopIndicator}
+                    </div>
+
+                    {/* Beat visualization */}
+                    <div style={{ height: beatHeight }}>
+                      <ArrangementPatternBlock
+                        pattern={pattern}
+                        patterns={patterns}
+                        duration={item.duration}
+                        width={width}
+                        height={beatHeight}
+                        colors={colors}
+                      />
                     </div>
 
                     {/* Resize handle */}

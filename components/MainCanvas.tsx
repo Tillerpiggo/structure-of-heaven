@@ -1,7 +1,7 @@
 'use client';
 
 import { usePatternStore } from '@/lib/store';
-import { isSequencePattern, SequencePattern } from '@/lib/types';
+import { isSequencePattern, isAtomPattern, SequencePattern } from '@/lib/types';
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { HorizontalDragList } from './dnd';
 import { PatternBlock } from './PatternBlock';
@@ -159,6 +159,8 @@ function Container({ sequence, isFirst }: ContainerProps) {
   const compilePattern = usePatternStore((state) => state.compilePattern);
   const setPlaying = usePatternStore((state) => state.setPlaying);
   const setCurrentBeat = usePatternStore((state) => state.setCurrentBeat);
+  const setCurrentLoopIteration = usePatternStore((state) => state.setCurrentLoopIteration);
+  const toggleEveryOtherGateAtTrack = usePatternStore((state) => state.toggleEveryOtherGateAtTrack);
 
   const [isRenaming, setIsRenaming] = useState(false);
   const [selectedItem, setSelectedItem] = useState<{ track: number; index: number } | null>(null);
@@ -189,6 +191,7 @@ function Container({ sequence, isFirst }: ContainerProps) {
       await audioEngine.initialize();
       audioEngine.setBpm(transport.bpm);
       audioEngine.setCurrentBeatCallback(setCurrentBeat);
+      audioEngine.setLoopIterationCallback(setCurrentLoopIteration);
       setAudioInitialized(true);
     }
 
@@ -196,7 +199,7 @@ function Container({ sequence, isFirst }: ContainerProps) {
     audioEngine.scheduleEvents(events, sequence.length, true);
     audioEngine.play();
     setPlaying(true);
-  }, [audioInitialized, transport.bpm, sequence.id, sequence.length, compilePattern, setPlaying, setCurrentBeat, selectPattern, isThisPlaying]);
+  }, [audioInitialized, transport.bpm, sequence.id, sequence.length, compilePattern, setPlaying, setCurrentBeat, setCurrentLoopIteration, selectPattern, isThisPlaying]);
 
   // Handle keyboard delete - removes entire group (4-pack)
   useEffect(() => {
@@ -490,8 +493,32 @@ function Container({ sequence, isFirst }: ContainerProps) {
                       const childEnabled = trackChildren[index]?.enabled ?? false;
 
                       // Check if this item is part of the selected group
-                      const isInSelectedGroup = selectedItem?.track === trackIndex &&
-                        getGroupIndicesAtTrack(sequence.id, trackIndex, selectedItem.index).includes(index);
+                      const groupIndices = selectedItem?.track === trackIndex
+                        ? getGroupIndicesAtTrack(sequence.id, trackIndex, selectedItem.index)
+                        : [];
+                      const isInSelectedGroup = groupIndices.includes(index);
+                      const isGroupStart = isInSelectedGroup && groupIndices[0] === index;
+                      const groupSize = groupIndices.length;
+
+                      // Calculate group width for the overlay
+                      // Each cell width = pattern.length * unitSize, plus gaps between cells
+                      const unitSize = 28; // medium size
+                      const gap = 2;
+                      const getGroupWidth = () => {
+                        if (!isGroupStart || groupSize <= 1) return 0;
+                        let totalWidth = 0;
+                        for (const gi of groupIndices) {
+                          const groupPattern = patterns[trackChildren[gi]?.patternId];
+                          if (groupPattern) {
+                            // Get the flattened atoms to calculate actual rendered width
+                            const childPatternLength = groupPattern.length;
+                            totalWidth += childPatternLength * unitSize + (childPatternLength - 1) * gap;
+                          }
+                        }
+                        // Add gaps between cells
+                        totalWidth += (groupSize - 1) * gap;
+                        return totalWidth;
+                      };
 
                       return (
                         <div
@@ -501,11 +528,42 @@ function Container({ sequence, isFirst }: ContainerProps) {
                           }}
                           onContextMenu={(e) => handleContextMenu(e, trackIndex, index)}
                           className={`cursor-grab active:cursor-grabbing rounded-sm flex ${isDragging ? 'opacity-90 shadow-lg' : ''}`}
-                          style={{
-                            outline: isInSelectedGroup ? `2px solid ${colors.primary}` : 'none',
-                            outlineOffset: '1px',
-                          }}
+                          style={{ position: 'relative' }}
                         >
+                          {/* Group selection overlay - only render on the first cell of the group */}
+                          {isGroupStart && groupSize > 1 && (
+                            <div
+                              style={{
+                                position: 'absolute',
+                                left: -2,
+                                top: -2,
+                                width: getGroupWidth() + 4,
+                                height: 'calc(100% + 4px)',
+                                outline: `2px solid ${colors.primary}`,
+                                outlineOffset: '1px',
+                                borderRadius: '4px',
+                                pointerEvents: 'none',
+                                zIndex: 10,
+                              }}
+                            />
+                          )}
+                          {/* Single cell selection (when not in a multi-cell group) */}
+                          {isInSelectedGroup && groupSize === 1 && (
+                            <div
+                              style={{
+                                position: 'absolute',
+                                left: -2,
+                                top: -2,
+                                width: 'calc(100% + 4px)',
+                                height: 'calc(100% + 4px)',
+                                outline: `2px solid ${colors.primary}`,
+                                outlineOffset: '1px',
+                                borderRadius: '4px',
+                                pointerEvents: 'none',
+                                zIndex: 10,
+                              }}
+                            />
+                          )}
                           <PatternBlock
                             pattern={pattern}
                             patterns={patterns}
@@ -515,6 +573,23 @@ function Container({ sequence, isFirst }: ContainerProps) {
                             size="medium"
                             enabled={childEnabled}
                             onHitClick={() => toggleChildEnabledAtTrack(sequence.id, trackIndex, index)}
+                            viewLevel={sequence.level}
+                            // EveryOther specific props
+                            everyOtherGates={
+                              isAtomPattern(pattern) && pattern.atomType === 'everyOther'
+                                ? trackChildren[index]?.everyOtherGates
+                                : undefined
+                            }
+                            currentLoopIndex={
+                              isAtomPattern(pattern) && pattern.atomType === 'everyOther' && isThisPlaying
+                                ? transport.currentLoopIteration
+                                : undefined
+                            }
+                            onEveryOtherGateToggle={
+                              isAtomPattern(pattern) && pattern.atomType === 'everyOther'
+                                ? (gateIndex) => toggleEveryOtherGateAtTrack(sequence.id, trackIndex, index, gateIndex)
+                                : undefined
+                            }
                           />
                         </div>
                       );

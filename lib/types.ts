@@ -5,7 +5,8 @@
 // - 'subdivide': subdivides overlapping hits in tracks above into 2
 // - 'triplet': subdivides overlapping hits in tracks above into 3
 // - 'quad': subdivides overlapping hits in tracks above into 4
-export type AtomType = 'hit' | 'subdivide' | 'triplet' | 'quad';
+// - 'everyOther': gates hits above based on loop iteration (4 toggleable beats)
+export type AtomType = 'hit' | 'subdivide' | 'triplet' | 'quad' | 'everyOther';
 
 // Atom-specific data types
 export interface HitData {
@@ -21,6 +22,7 @@ export interface SequenceChild {
   enabled: boolean;
   track: number;  // Track index within pattern (0-based)
   groupId?: string;  // Optional group ID for 4-packs (cells added together)
+  everyOtherGates?: [boolean, boolean, boolean, boolean];  // Per-instance gate states for everyOther primitive
 }
 
 // Base pattern interface
@@ -83,6 +85,7 @@ export interface CompiledEvent {
     velocity: number;
     duration: number;
   };
+  gateCondition?: number[];  // Loop iterations (0-3) when this event should play
 }
 
 // Transport state
@@ -91,6 +94,7 @@ export interface TransportState {
   bpm: number;
   currentBeat: number;
   loopEnabled: boolean;
+  currentLoopIteration: number;  // 0-3, cycles for everyOther gating
 }
 
 // Selection state

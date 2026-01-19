@@ -3,6 +3,7 @@
 import { usePatternStore } from '@/lib/store';
 import { useCallback, useEffect, useState } from 'react';
 import { audioEngine } from '@/lib/audioEngine';
+import { Play, Pause, Square, RefreshCw } from 'lucide-react';
 
 export function TopBar() {
   const transport = usePatternStore((state) => state.transport);
@@ -48,16 +49,16 @@ export function TopBar() {
     let events;
     let loopLength = 4;
 
-    if (selection.focusedArea === 'arrangement' && arrangement.length > 0) {
-      // Play arrangement
-      events = compileArrangement();
-      const maxEnd = Math.max(...arrangement.map(a => a.startBeat + a.duration));
-      loopLength = maxEnd;
-    } else if (selection.selectedPatternId) {
+    if (selection.selectedPatternId) {
       // Play selected pattern
       events = compilePattern(selection.selectedPatternId);
       const pattern = patterns[selection.selectedPatternId];
       loopLength = pattern?.length || 4;
+    } else if (arrangement.length > 0) {
+      // No pattern selected - play arrangement
+      events = compileArrangement();
+      const maxEnd = Math.max(...arrangement.map(a => a.startBeat + a.duration));
+      loopLength = maxEnd;
     } else {
       // Nothing to play
       return;
@@ -117,15 +118,13 @@ export function TopBar() {
 
       {/* Transport Controls */}
       <div className="flex items-center gap-4">
-        {/* Rewind */}
+        {/* Stop */}
         <button
           onClick={handleStop}
           className="w-10 h-10 flex items-center justify-center bg-zinc-800 hover:bg-zinc-700 rounded text-zinc-300 hover:text-white transition-colors"
           title="Stop"
         >
-          <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
-            <rect x="6" y="6" width="12" height="12" />
-          </svg>
+          <Square className="w-5 h-5" fill="currentColor" />
         </button>
 
         {/* Play/Pause */}
@@ -135,14 +134,9 @@ export function TopBar() {
           title={transport.isPlaying ? 'Pause' : 'Play'}
         >
           {transport.isPlaying ? (
-            <svg className="w-6 h-6" fill="currentColor" viewBox="0 0 24 24">
-              <rect x="6" y="5" width="4" height="14" />
-              <rect x="14" y="5" width="4" height="14" />
-            </svg>
+            <Pause className="w-6 h-6" fill="currentColor" />
           ) : (
-            <svg className="w-6 h-6 ml-1" fill="currentColor" viewBox="0 0 24 24">
-              <path d="M8 5v14l11-7z" />
-            </svg>
+            <Play className="w-6 h-6" fill="currentColor" />
           )}
         </button>
 
@@ -156,9 +150,7 @@ export function TopBar() {
           }`}
           title={transport.loopEnabled ? 'Loop On' : 'Loop Off'}
         >
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-          </svg>
+          <RefreshCw className="w-5 h-5" />
         </button>
       </div>
 

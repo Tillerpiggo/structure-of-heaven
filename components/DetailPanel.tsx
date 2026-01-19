@@ -2,11 +2,20 @@
 
 import { usePatternStore } from '@/lib/store';
 import { isAtomPattern, isSequencePattern, Pattern } from '@/lib/types';
-import { useMemo } from 'react';
+import { useMemo, useCallback, useState } from 'react';
 import { PatternBlock } from './PatternBlock';
+import { audioEngine } from '@/lib/audioEngine';
 
 // Draggable palette item using native drag
-function PaletteItem({ pattern, patterns }: { pattern: Pattern; patterns: Record<string, Pattern> }) {
+function PaletteItem({
+  pattern,
+  patterns,
+  onPlay,
+}: {
+  pattern: Pattern;
+  patterns: Record<string, Pattern>;
+  onPlay: (patternId: string) => void;
+}) {
   const handleDragStart = (e: React.DragEvent) => {
     e.dataTransfer.setData('patternId', pattern.id);
     e.dataTransfer.effectAllowed = 'copy';
@@ -21,8 +30,9 @@ function PaletteItem({ pattern, patterns }: { pattern: Pattern; patterns: Record
       <PatternBlock
         pattern={pattern}
         patterns={patterns}
-        showLabel={false}
+        showLabel={true}
         size="small"
+        onPlay={() => onPlay(pattern.id)}
       />
     </div>
   );
@@ -42,8 +52,33 @@ export function DetailPanel() {
   const selection = usePatternStore((state) => state.selection);
   const patterns = usePatternStore((state) => state.patterns);
   const levels = usePatternStore((state) => state.levels);
+  const transport = usePatternStore((state) => state.transport);
+  const compilePattern = usePatternStore((state) => state.compilePattern);
+  const setPlaying = usePatternStore((state) => state.setPlaying);
+  const setCurrentBeat = usePatternStore((state) => state.setCurrentBeat);
+
+  const [audioInitialized, setAudioInitialized] = useState(false);
 
   const selectedLevel = levels.find((l) => l.id === selection.selectedLevelId);
+
+  // Play a specific pattern
+  const handlePlayPattern = useCallback(async (patternId: string) => {
+    // Initialize audio if needed
+    if (!audioInitialized) {
+      await audioEngine.initialize();
+      audioEngine.setBpm(transport.bpm);
+      audioEngine.setCurrentBeatCallback(setCurrentBeat);
+      setAudioInitialized(true);
+    }
+
+    const pattern = patterns[patternId];
+    if (!pattern) return;
+
+    const events = compilePattern(patternId);
+    audioEngine.scheduleEvents(events, pattern.length, true);
+    audioEngine.play();
+    setPlaying(true);
+  }, [audioInitialized, transport.bpm, patterns, compilePattern, setPlaying, setCurrentBeat]);
 
   // Get patterns from lower levels, grouped by level (highest first), then primitives at bottom
   const groupedPatterns = useMemo(() => {
@@ -123,7 +158,7 @@ export function DetailPanel() {
                 <SectionHeader title={levelName} />
                 <div className="flex flex-col gap-2">
                   {levelPatterns.map((pattern) => (
-                    <PaletteItem key={pattern.id} pattern={pattern} patterns={patterns} />
+                    <PaletteItem key={pattern.id} pattern={pattern} patterns={patterns} onPlay={handlePlayPattern} />
                   ))}
                 </div>
               </div>
@@ -135,7 +170,7 @@ export function DetailPanel() {
                 <SectionHeader title="Primitives" />
                 <div className="flex flex-col gap-2">
                   {groupedPatterns.primitives.map((pattern) => (
-                    <PaletteItem key={pattern.id} pattern={pattern} patterns={patterns} />
+                    <PaletteItem key={pattern.id} pattern={pattern} patterns={patterns} onPlay={handlePlayPattern} />
                   ))}
                 </div>
               </div>

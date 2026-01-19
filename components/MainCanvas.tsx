@@ -5,6 +5,8 @@ import { isSequencePattern, SequencePattern } from '@/lib/types';
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { HorizontalDragList } from './dnd';
 import { PatternBlock } from './PatternBlock';
+import { Play } from 'lucide-react';
+import { audioEngine } from '@/lib/audioEngine';
 
 interface ChildRef {
   id: string;
@@ -123,10 +125,31 @@ function Container({ sequence, isFirst }: ContainerProps) {
   const deletePattern = usePatternStore((state) => state.deletePattern);
   const getDependents = usePatternStore((state) => state.getDependents);
   const selectPattern = usePatternStore((state) => state.selectPattern);
+  const compilePattern = usePatternStore((state) => state.compilePattern);
+  const setPlaying = usePatternStore((state) => state.setPlaying);
+  const setCurrentBeat = usePatternStore((state) => state.setCurrentBeat);
 
   const [isRenaming, setIsRenaming] = useState(false);
   const [selectedItemIndex, setSelectedItemIndex] = useState<number | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; index: number } | null>(null);
+  const [audioInitialized, setAudioInitialized] = useState(false);
+
+  // Play this container's pattern
+  const handlePlay = useCallback(async (e: React.MouseEvent) => {
+    e.stopPropagation();
+
+    if (!audioInitialized) {
+      await audioEngine.initialize();
+      audioEngine.setBpm(transport.bpm);
+      audioEngine.setCurrentBeatCallback(setCurrentBeat);
+      setAudioInitialized(true);
+    }
+
+    const events = compilePattern(sequence.id);
+    audioEngine.scheduleEvents(events, sequence.length, true);
+    audioEngine.play();
+    setPlaying(true);
+  }, [audioInitialized, transport.bpm, sequence.id, sequence.length, compilePattern, setPlaying, setCurrentBeat]);
 
   // Handle keyboard delete
   useEffect(() => {
@@ -267,8 +290,14 @@ function Container({ sequence, isFirst }: ContainerProps) {
             ✎
           </button>
         </div>
-        <div className="flex items-center gap-3">
-          <span className="text-xs text-zinc-500">{sequence.length} beats</span>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={handlePlay}
+            className="p-1 text-zinc-400 hover:text-emerald-400 transition-colors"
+            title="Play pattern"
+          >
+            <Play className="w-4 h-4" fill="currentColor" />
+          </button>
           <button
             onClick={(e) => { e.stopPropagation(); handleDeleteContainer(); }}
             className="text-zinc-500 hover:text-red-400 transition-colors text-sm"
@@ -288,7 +317,7 @@ function Container({ sequence, isFirst }: ContainerProps) {
         <HorizontalDragList
           items={childRefs}
           onReorder={handleReorder}
-          className="flex items-center min-w-max p-4 min-h-[100px] overflow-x-auto transition-colors data-[is-dragging-over=true]:bg-emerald-500/10"
+          className="flex items-center min-w-max p-4 min-h-[100px] overflow-x-auto"
           itemClassName="flex-shrink-0"
           emptyState={
             <div className="h-20 border-2 border-dashed border-zinc-700 rounded-lg flex items-center justify-center w-full">

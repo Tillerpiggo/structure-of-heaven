@@ -3,6 +3,7 @@
 import { useMemo } from 'react';
 import { Pattern, isAtomPattern, isSequencePattern } from '@/lib/types';
 import { flattenPattern, FlatAtom } from '@/lib/patternUtils';
+import { Play } from 'lucide-react';
 
 // Pixels per beat - should match MainCanvas
 const PIXELS_PER_BEAT = 60;
@@ -48,6 +49,7 @@ interface PatternBlockProps {
   showLabel?: boolean;
   size?: 'small' | 'medium';
   className?: string;
+  onPlay?: () => void; // Callback to play this pattern
 }
 
 export function PatternBlock({
@@ -58,6 +60,7 @@ export function PatternBlock({
   showLabel = true,
   size = 'medium',
   className = '',
+  onPlay,
 }: PatternBlockProps) {
   // Flatten pattern to get sequence of atoms
   const atoms = useMemo(
@@ -94,29 +97,18 @@ export function PatternBlock({
     return 'border-emerald-500/50';
   };
 
-  // Calculate dimensions to make containers square for consistent look
+  // Calculate dimensions for consistent look
   const unitSize = size === 'small' ? 16 : 28;
-  const padding = 6; // p-1.5 = 6px
   const gap = size === 'small' ? 1 : 2;
-
-  // Width: beats * unitSize + gaps + padding
-  const contentWidth = atoms.length * unitSize + (atoms.length - 1) * gap;
-  const containerWidth = contentWidth + padding * 2;
-
-  // Height: single row of squares + padding (makes it square for 1-beat patterns)
-  const containerHeight = unitSize + padding * 2;
+  const padding = 6;
 
   return (
     <div
-      className={`flex flex-col justify-center rounded-md bg-zinc-800/50 border ${getBorderColor()} ${className}`}
-      style={{
-        width: containerWidth,
-        height: containerHeight,
-        padding,
-      }}
+      className={`inline-flex flex-col items-center justify-center rounded-md bg-zinc-800/50 border ${getBorderColor()} ${className}`}
+      style={{ padding }}
     >
       {/* Beat/Rest visualization - PRIMARY */}
-      <div className="flex items-center" style={{ gap }}>
+      <div className="flex items-center justify-center" style={{ gap }}>
         {atoms.map((atom, index) => (
           <BeatSquare
             key={index}
@@ -130,13 +122,22 @@ export function PatternBlock({
 
       {/* Label (secondary) */}
       {showLabel && (
-        <div className="flex justify-between items-center mt-1.5 px-0.5">
-          <span className="text-[10px] text-white/60 truncate max-w-[80%]">
+        <div className="flex justify-between items-center mt-1.5 w-full">
+          <span className="text-[10px] text-white/60 truncate flex-1">
             {pattern.name}
           </span>
-          <span className="text-[9px] text-white/40">
-            {pattern.length}b
-          </span>
+          {onPlay && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onPlay();
+              }}
+              className="ml-1 p-0.5 text-white/40 hover:text-white/80 transition-colors"
+              title="Play pattern"
+            >
+              <Play className="w-3 h-3" fill="currentColor" />
+            </button>
+          )}
         </div>
       )}
     </div>

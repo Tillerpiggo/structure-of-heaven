@@ -7,7 +7,6 @@ import { LevelsSidebar } from '@/components/LevelsSidebar';
 import { MainCanvas } from '@/components/MainCanvas';
 import { DetailPanel } from '@/components/DetailPanel';
 import { ArrangementTimeline } from '@/components/ArrangementTimeline';
-import { DndProvider } from '@/components/dnd';
 
 export default function Home() {
   const addLevel = usePatternStore((state) => state.addLevel);
@@ -26,26 +25,24 @@ export default function Home() {
   }, [levels, addLevel, selectLevel]);
 
   return (
-    <DndProvider>
-      <div className="flex flex-col h-screen bg-zinc-950 overflow-hidden">
-        {/* Top Bar */}
-        <TopBar />
+    <div className="flex flex-col h-screen bg-zinc-950 overflow-hidden">
+      {/* Top Bar */}
+      <TopBar />
 
-        {/* Main Content */}
-        <div className="flex flex-1 overflow-hidden">
-          {/* Levels Sidebar */}
-          <LevelsSidebar />
+      {/* Main Content */}
+      <div className="flex flex-1 overflow-hidden">
+        {/* Levels Sidebar */}
+        <LevelsSidebar />
 
-          {/* Main Canvas */}
-          <MainCanvas />
+        {/* Main Canvas */}
+        <MainCanvas />
 
-          {/* Detail Panel */}
-          <DetailPanel />
-        </div>
-
-        {/* Arrangement Timeline */}
-        <ArrangementTimeline />
+        {/* Detail Panel */}
+        <DetailPanel />
       </div>
-    </DndProvider>
+
+      {/* Arrangement Timeline */}
+      <ArrangementTimeline />
+    </div>
   );
 }

@@ -3,8 +3,30 @@
 import { usePatternStore } from '@/lib/store';
 import { isAtomPattern, isSequencePattern, Pattern } from '@/lib/types';
 import { useMemo } from 'react';
-import { Droppable, Draggable } from '@hello-pangea/dnd';
 import { PatternBlock } from './PatternBlock';
+
+// Draggable palette item using native drag
+function PaletteItem({ pattern, patterns }: { pattern: Pattern; patterns: Record<string, Pattern> }) {
+  const handleDragStart = (e: React.DragEvent) => {
+    e.dataTransfer.setData('patternId', pattern.id);
+    e.dataTransfer.effectAllowed = 'copy';
+  };
+
+  return (
+    <div
+      draggable
+      onDragStart={handleDragStart}
+      className="cursor-grab active:cursor-grabbing w-fit"
+    >
+      <PatternBlock
+        pattern={pattern}
+        patterns={patterns}
+        showLabel={false}
+        size="small"
+      />
+    </div>
+  );
+}
 
 // Section header in the palette
 function SectionHeader({ title }: { title: string }) {
@@ -78,9 +100,6 @@ export function DetailPanel() {
 
   const hasPatterns = groupedPatterns.levels.length > 0 || groupedPatterns.primitives.length > 0;
 
-  // Track index across all patterns for draggable
-  let globalIndex = 0;
-
   return (
     <div className="w-64 bg-zinc-900 border-l border-zinc-700 flex flex-col">
       <div className="p-4 border-b border-zinc-700">
@@ -90,99 +109,40 @@ export function DetailPanel() {
         </p>
       </div>
 
-      <Droppable droppableId="palette" isDropDisabled={true}>
-        {(provided) => (
-          <div
-            ref={provided.innerRef}
-            {...provided.droppableProps}
-            className="flex-1 overflow-y-auto p-4"
-          >
-            {!hasPatterns ? (
-              <div className="text-center text-zinc-500 text-xs py-8">
-                <p className="mb-2">No patterns available</p>
-                <p>Primitives will appear here</p>
-              </div>
-            ) : (
-              <>
-                {/* User-created patterns from lower levels (descending order) */}
-                {groupedPatterns.levels.map(({ levelNumber, levelName, patterns: levelPatterns }) => (
-                  <div key={levelNumber}>
-                    <SectionHeader title={levelName} />
-                    <div className="flex flex-col gap-2">
-                      {levelPatterns.map((pattern) => {
-                        const index = globalIndex++;
-                        return (
-                          <Draggable
-                            key={pattern.id}
-                            draggableId={`palette-${pattern.id}`}
-                            index={index}
-                          >
-                            {(provided, snapshot) => (
-                              <div
-                                ref={provided.innerRef}
-                                {...provided.draggableProps}
-                                {...provided.dragHandleProps}
-                                className={`cursor-grab active:cursor-grabbing w-fit ${
-                                  snapshot.isDragging ? 'opacity-50' : ''
-                                }`}
-                              >
-                                <PatternBlock
-                                  pattern={pattern}
-                                  patterns={patterns}
-                                  showLabel={false}
-                                  size="small"
-                                />
-                              </div>
-                            )}
-                          </Draggable>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
-
-                {/* Primitives section at bottom */}
-                {groupedPatterns.primitives.length > 0 && (
-                  <div>
-                    <SectionHeader title="Primitives" />
-                    <div className="flex flex-col gap-2">
-                      {groupedPatterns.primitives.map((pattern) => {
-                        const index = globalIndex++;
-                        return (
-                          <Draggable
-                            key={pattern.id}
-                            draggableId={`palette-${pattern.id}`}
-                            index={index}
-                          >
-                            {(provided, snapshot) => (
-                              <div
-                                ref={provided.innerRef}
-                                {...provided.draggableProps}
-                                {...provided.dragHandleProps}
-                                className={`cursor-grab active:cursor-grabbing w-fit ${
-                                  snapshot.isDragging ? 'opacity-50' : ''
-                                }`}
-                              >
-                                <PatternBlock
-                                  pattern={pattern}
-                                  patterns={patterns}
-                                  showLabel={false}
-                                  size="small"
-                                />
-                              </div>
-                            )}
-                          </Draggable>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-            {provided.placeholder}
+      <div className="flex-1 overflow-y-auto p-4">
+        {!hasPatterns ? (
+          <div className="text-center text-zinc-500 text-xs py-8">
+            <p className="mb-2">No patterns available</p>
+            <p>Primitives will appear here</p>
           </div>
+        ) : (
+          <>
+            {/* User-created patterns from lower levels (descending order) */}
+            {groupedPatterns.levels.map(({ levelNumber, levelName, patterns: levelPatterns }) => (
+              <div key={levelNumber}>
+                <SectionHeader title={levelName} />
+                <div className="flex flex-col gap-2">
+                  {levelPatterns.map((pattern) => (
+                    <PaletteItem key={pattern.id} pattern={pattern} patterns={patterns} />
+                  ))}
+                </div>
+              </div>
+            ))}
+
+            {/* Primitives section at bottom */}
+            {groupedPatterns.primitives.length > 0 && (
+              <div>
+                <SectionHeader title="Primitives" />
+                <div className="flex flex-col gap-2">
+                  {groupedPatterns.primitives.map((pattern) => (
+                    <PaletteItem key={pattern.id} pattern={pattern} patterns={patterns} />
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
         )}
-      </Droppable>
+      </div>
 
       {/* Help text at bottom */}
       <div className="p-4 border-t border-zinc-700 bg-zinc-800/30">

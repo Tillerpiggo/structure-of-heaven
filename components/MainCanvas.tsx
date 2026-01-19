@@ -3,8 +3,13 @@
 import { usePatternStore } from '@/lib/store';
 import { isSequencePattern, SequencePattern } from '@/lib/types';
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
-import { Droppable, Draggable } from '@hello-pangea/dnd';
+import { HorizontalDragList } from './dnd';
 import { PatternBlock } from './PatternBlock';
+
+interface ChildRef {
+  id: string;
+  childId: string;
+}
 
 // Rename dialog component
 interface RenameDialogProps {
@@ -113,6 +118,8 @@ function Container({ sequence, isFirst }: ContainerProps) {
   const selection = usePatternStore((state) => state.selection);
   const updatePattern = usePatternStore((state) => state.updatePattern);
   const removeFromSequence = usePatternStore((state) => state.removeFromSequence);
+  const setSequenceChildren = usePatternStore((state) => state.setSequenceChildren);
+  const addToSequence = usePatternStore((state) => state.addToSequence);
   const deletePattern = usePatternStore((state) => state.deletePattern);
   const getDependents = usePatternStore((state) => state.getDependents);
   const selectPattern = usePatternStore((state) => state.selectPattern);
@@ -177,11 +184,61 @@ function Container({ sequence, isFirst }: ContainerProps) {
     return offsets;
   }, [sequence.children, patterns]);
 
+  // Child refs for HorizontalDragList
+  // We need stable IDs that persist across reorders for smooth animations
+  const slotIdsRef = useRef<string[]>([]);
+  const slotIdCounterRef = useRef(0);
+
+  const childRefs: ChildRef[] = useMemo(() => {
+    const currentChildren = sequence.children;
+    const prevIds = slotIdsRef.current;
+
+    // Only generate new IDs when items are added (length increased)
+    // When reordering, handleReorder updates slotIdsRef directly
+    if (currentChildren.length > prevIds.length) {
+      // Add new IDs for new slots
+      const newIds = [...prevIds];
+      for (let i = prevIds.length; i < currentChildren.length; i++) {
+        newIds.push(`slot-${slotIdCounterRef.current++}`);
+      }
+      slotIdsRef.current = newIds;
+    } else if (currentChildren.length < prevIds.length) {
+      // Trim IDs when items are removed
+      slotIdsRef.current = prevIds.slice(0, currentChildren.length);
+    }
+
+    return currentChildren.map((childId, idx) => ({
+      id: slotIdsRef.current[idx],
+      childId,
+    }));
+  }, [sequence.children]);
+
   // Native drag for arrangement timeline
   const handleNativeDragStart = (e: React.DragEvent) => {
     e.dataTransfer.setData('patternId', sequence.id);
     e.dataTransfer.effectAllowed = 'copy';
   };
+
+  // Handle reordering - update slot IDs to maintain stable identity across renders
+  const handleReorder = useCallback((reorderedItems: ChildRef[]) => {
+    // Preserve the ID order so animations work correctly
+    slotIdsRef.current = reorderedItems.map(item => item.id);
+    setSequenceChildren(sequence.id, reorderedItems.map(item => item.childId));
+  }, [sequence.id, setSequenceChildren]);
+
+  // Handle native drops from palette
+  const handleDrop = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    const patternId = e.dataTransfer.getData('patternId');
+    if (patternId && patterns[patternId]) {
+      addToSequence(sequence.id, patternId);
+    }
+  }, [sequence.id, patterns, addToSequence]);
+
+  const handleDragOver = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  }, []);
 
   const isSelected = selection.selectedPatternId === sequence.id;
 
@@ -223,67 +280,51 @@ function Container({ sequence, isFirst }: ContainerProps) {
       </div>
 
       {/* Droppable sequence area */}
-      <Droppable droppableId={sequence.id} direction="horizontal">
-        {(provided, snapshot) => (
-          <div
-            ref={provided.innerRef}
-            {...provided.droppableProps}
-            className={`p-4 min-h-[100px] overflow-x-auto transition-colors ${
-              snapshot.isDraggingOver ? 'bg-emerald-500/10' : ''
-            }`}
-            onClick={() => setSelectedItemIndex(null)}
-          >
-            {sequence.children.length === 0 && !snapshot.isDraggingOver ? (
-              <div className="h-20 border-2 border-dashed border-zinc-700 rounded-lg flex items-center justify-center">
-                <p className="text-zinc-500 text-sm">Drag patterns here</p>
-              </div>
-            ) : (
-              <div className="flex gap-2 items-center min-w-max">
-                {sequence.children.map((childId, index) => {
-                  const pattern = patterns[childId];
-                  if (!pattern) return null;
+      <div
+        onClick={() => setSelectedItemIndex(null)}
+        onDrop={handleDrop}
+        onDragOver={handleDragOver}
+      >
+        <HorizontalDragList
+          items={childRefs}
+          onReorder={handleReorder}
+          className="flex items-center min-w-max p-4 min-h-[100px] overflow-x-auto transition-colors data-[is-dragging-over=true]:bg-emerald-500/10"
+          itemClassName="flex-shrink-0"
+          emptyState={
+            <div className="h-20 border-2 border-dashed border-zinc-700 rounded-lg flex items-center justify-center w-full">
+              <p className="text-zinc-500 text-sm">Drag patterns here</p>
+            </div>
+          }
+          renderItem={(item, index, isDragging) => {
+            const pattern = patterns[item.childId];
+            if (!pattern) return null;
 
-                  return (
-                    <Draggable
-                      key={`${sequence.id}-${index}`}
-                      draggableId={`${sequence.id}-${childId}`}
-                      index={index}
-                    >
-                      {(provided, snapshot) => (
-                        <div
-                          ref={provided.innerRef}
-                          {...provided.draggableProps}
-                          {...provided.dragHandleProps}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedItemIndex(index);
-                          }}
-                          onContextMenu={(e) => handleContextMenu(e, index)}
-                          className={`flex-shrink-0 cursor-grab active:cursor-grabbing ${
-                            selectedItemIndex === index
-                              ? 'ring-2 ring-white ring-offset-2 ring-offset-zinc-900 rounded-md'
-                              : ''
-                          } ${snapshot.isDragging ? 'opacity-90 shadow-lg' : ''}`}
-                        >
-                          <PatternBlock
-                            pattern={pattern}
-                            patterns={patterns}
-                            currentBeat={currentBeat}
-                            patternStartBeat={childBeatOffsets[index]}
-                            showLabel={false}
-                            size="medium"
-                          />
-                        </div>
-                      )}
-                    </Draggable>
-                  );
-                })}
-                {provided.placeholder}
+            return (
+              <div
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedItemIndex(index);
+                }}
+                onContextMenu={(e) => handleContextMenu(e, index)}
+                className={`cursor-grab active:cursor-grabbing ${
+                  selectedItemIndex === index
+                    ? 'ring-2 ring-white ring-offset-2 ring-offset-zinc-900 rounded-md'
+                    : ''
+                } ${isDragging ? 'opacity-90 shadow-lg' : ''}`}
+              >
+                <PatternBlock
+                  pattern={pattern}
+                  patterns={patterns}
+                  currentBeat={currentBeat}
+                  patternStartBeat={childBeatOffsets[index]}
+                  showLabel={false}
+                  size="medium"
+                />
               </div>
-            )}
-          </div>
-        )}
-      </Droppable>
+            );
+          }}
+        />
+      </div>
 
       {/* Dialogs */}
       {isRenaming && (

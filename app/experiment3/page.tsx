@@ -31,7 +31,7 @@ export default function Experiment3Page() {
         items={items}
         onReorder={setItems}
         className="flex items-center p-4 rounded-lg border-2 border-dashed min-h-[100px] transition-colors border-zinc-700 bg-zinc-900/50 data-[is-dragging-over=true]:border-emerald-500 data-[is-dragging-over=true]:bg-emerald-500/10"
-        renderItem={(item, isDragging) => (
+        renderItem={(item, _index, isDragging) => (
           <div
             style={{
               width: item.width,

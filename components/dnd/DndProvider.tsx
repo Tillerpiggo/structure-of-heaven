@@ -31,6 +31,7 @@ export function DndProvider({ children }: DndProviderProps) {
   const addToSequence = usePatternStore((state) => state.addToSequence);
   const removeFromSequence = usePatternStore((state) => state.removeFromSequence);
   const reorderSequence = usePatternStore((state) => state.reorderSequence);
+  const patterns = usePatternStore((state) => state.patterns);
 
   const handleDragEnd = useCallback((result: DropResult) => {
     const { source, destination, draggableId } = result;
@@ -59,11 +60,14 @@ export function DndProvider({ children }: DndProviderProps) {
       return;
     }
 
-    // Handle moving between containers
-    const patternId = draggableId.split('-').slice(1).join('-'); // Remove sequence prefix
-    removeFromSequence(source.droppableId, source.index);
-    addToSequence(destination.droppableId, patternId, destination.index);
-  }, [addToSequence, removeFromSequence, reorderSequence]);
+    // Handle moving between containers - look up pattern ID from source sequence
+    const sourceSequence = patterns[source.droppableId];
+    if (sourceSequence && 'children' in sourceSequence) {
+      const patternId = sourceSequence.children[source.index];
+      removeFromSequence(source.droppableId, source.index);
+      addToSequence(destination.droppableId, patternId, destination.index);
+    }
+  }, [addToSequence, removeFromSequence, reorderSequence, patterns]);
 
   return (
     <DragDropContext onDragEnd={handleDragEnd}>

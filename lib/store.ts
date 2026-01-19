@@ -88,6 +88,7 @@ interface PatternStore {
   addToSequence: (sequenceId: string, patternId: string, index?: number) => void;
   removeFromSequence: (sequenceId: string, index: number) => void;
   reorderSequence: (sequenceId: string, fromIndex: number, toIndex: number) => void;
+  setSequenceChildren: (sequenceId: string, children: string[]) => void;
 
   // Actions - Arrangement
   addToArrangement: (patternId: string, startBeat: number, duration?: number) => string;
@@ -366,6 +367,24 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     const updatedSequence: SequencePattern = {
       ...sequence,
       children: newChildren,
+    };
+
+    set({
+      patterns: { ...patterns, [sequenceId]: updatedSequence },
+    });
+
+    get().invalidateCache(sequenceId);
+  },
+
+  setSequenceChildren: (sequenceId, children) => {
+    const { patterns } = get();
+    const sequence = patterns[sequenceId];
+
+    if (!sequence || !isSequencePattern(sequence)) return;
+
+    const updatedSequence: SequencePattern = {
+      ...sequence,
+      children,
     };
 
     set({

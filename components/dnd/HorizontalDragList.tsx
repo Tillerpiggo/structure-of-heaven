@@ -11,11 +11,12 @@ import {
 export interface HorizontalDragListProps<T extends { id: string }> {
   items: T[];
   onReorder: (items: T[]) => void;
-  renderItem: (item: T, isDragging: boolean) => ReactNode;
+  renderItem: (item: T, index: number, isDragging: boolean) => ReactNode;
   droppableId?: string;
   className?: string;
   itemClassName?: string;
   isDragDisabled?: boolean;
+  emptyState?: ReactNode;
 }
 
 export function HorizontalDragList<T extends { id: string }>({
@@ -26,6 +27,7 @@ export function HorizontalDragList<T extends { id: string }>({
   className = '',
   itemClassName = '',
   isDragDisabled = false,
+  emptyState,
 }: HorizontalDragListProps<T>) {
   const generatedId = useId();
   const effectiveDroppableId = droppableId ?? generatedId;
@@ -51,27 +53,33 @@ export function HorizontalDragList<T extends { id: string }>({
             className={className}
             data-is-dragging-over={snapshot.isDraggingOver}
           >
-            {items.map((item, index) => (
-              <Draggable
-                key={item.id}
-                draggableId={item.id}
-                index={index}
-                isDragDisabled={isDragDisabled}
-              >
-                {(provided, snapshot) => (
-                  <div
-                    ref={provided.innerRef}
-                    {...provided.draggableProps}
-                    {...provided.dragHandleProps}
-                    style={provided.draggableProps.style}
-                    className={`mr-2 ${itemClassName}`}
+            {items.length === 0 && !snapshot.isDraggingOver && emptyState ? (
+              emptyState
+            ) : (
+              <>
+                {items.map((item, index) => (
+                  <Draggable
+                    key={item.id}
+                    draggableId={item.id}
+                    index={index}
+                    isDragDisabled={isDragDisabled}
                   >
-                    {renderItem(item, snapshot.isDragging)}
-                  </div>
-                )}
-              </Draggable>
-            ))}
-            {provided.placeholder}
+                    {(provided, snapshot) => (
+                      <div
+                        ref={provided.innerRef}
+                        {...provided.draggableProps}
+                        {...provided.dragHandleProps}
+                        style={provided.draggableProps.style}
+                        className={`mr-2 ${itemClassName}`}
+                      >
+                        {renderItem(item, index, snapshot.isDragging)}
+                      </div>
+                    )}
+                  </Draggable>
+                ))}
+                {provided.placeholder}
+              </>
+            )}
           </div>
         )}
       </Droppable>

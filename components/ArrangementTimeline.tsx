@@ -32,7 +32,7 @@ interface ArrangementPatternBlockProps {
 function ArrangementPatternBlock({ pattern, patterns, duration, width, height, colors }: ArrangementPatternBlockProps) {
   const atoms = useMemo(() => flattenPattern(pattern, patterns), [pattern, patterns]);
 
-  const patternLength = pattern.length;
+  const patternLength = pattern.visualLength;
   const isLooped = duration > patternLength;
   const loopCount = Math.ceil(duration / patternLength);
 
@@ -53,7 +53,7 @@ function ArrangementPatternBlock({ pattern, patterns, duration, width, height, c
         <div
           key={loopIndex}
           style={{
-            flex: pattern.length,
+            flex: pattern.visualLength,
             height: '100%',
             background: `linear-gradient(90deg, ${colors.beatBase} ${density * 100}%, ${colors.restBase} 100%)`,
             borderRadius: 2,
@@ -69,7 +69,7 @@ function ArrangementPatternBlock({ pattern, patterns, duration, width, height, c
         style={{
           display: 'flex',
           gap: 1,
-          flex: pattern.length,
+          flex: pattern.visualLength,
           height: '100%',
         }}
       >
@@ -95,9 +95,9 @@ function ArrangementPatternBlock({ pattern, patterns, duration, width, height, c
   return (
     <div style={{ display: 'flex', gap: 1, height: '100%', padding: '2px 4px', position: 'relative' }}>
       {Array.from({ length: maxLoops }, (_, i) => {
-        const loopWidth = (pattern.length / duration) * width;
+        const loopWidth = (pattern.visualLength / duration) * width;
         return (
-          <div key={i} style={{ display: 'flex', flex: pattern.length, position: 'relative' }}>
+          <div key={i} style={{ display: 'flex', flex: pattern.visualLength, position: 'relative' }}>
             {renderLoopContent(i, loopWidth)}
             {/* Loop boundary line */}
             {isLooped && i > 0 && (
@@ -710,7 +710,7 @@ export function ArrangementTimeline({ height, onDragHandleMouseDown, isDragging 
                 const colors = getLevelColors(pattern.level);
 
                 // Calculate loop info
-                const patternLength = pattern.length;
+                const patternLength = pattern.visualLength;
                 const isLooped = item.duration > patternLength;
                 const loopCount = Math.ceil(item.duration / patternLength);
                 const loopIndicator = isLooped ? ` (${loopCount}x)` : '';

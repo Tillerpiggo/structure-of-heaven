@@ -1,7 +1,7 @@
 'use client';
 
 import { usePatternStore } from '@/lib/store';
-import { isSequencePattern, isAtomPattern, SequencePattern } from '@/lib/types';
+import { isSequencePattern, isAtomPattern, SequencePattern, getPatternTemporalLength } from '@/lib/types';
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { HorizontalDragList } from './dnd';
 import { PatternBlock } from './PatternBlock';

@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo } from 'react';
-import { Pattern, AtomType, isAtomPattern, isSequencePattern } from '@/lib/types';
+import { Pattern, AtomType, isAtomPattern, isSequencePattern, getPatternTemporalLength } from '@/lib/types';
 import { flattenPattern, flattenPatternByTrack, getTrackCount, FlatAtom } from '@/lib/patternUtils';
 import { getLevelColors } from '@/lib/levelColors';
 

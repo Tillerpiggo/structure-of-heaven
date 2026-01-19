@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState, useMemo, useRef } from 'react';
 import { audioEngine } from '@/lib/audioEngine';
 import { Play, Pause, Square, RefreshCw, ChevronLeft } from 'lucide-react';
 import { getLevelColors } from '@/lib/levelColors';
+import { getPatternTemporalLength } from '@/lib/types';
 
 export function TopBar() {
   const transport = usePatternStore((state) => state.transport);

@@ -1,9 +1,10 @@
 import { Pattern, SequenceChild, SequencePattern, AtomType, isAtomPattern, isSequencePattern } from './types';
 
-// Represents a single hit for visualization
+// Represents a single hit for visualization and playback
 export interface FlatAtom {
   enabled: boolean;
-  length: number;
+  length: number;  // Visual length for rendering
+  temporalLength: number;  // Temporal length for audio timing (in beats)
   track: number;  // Track index within pattern
   atomType: AtomType;  // Type of atom (hit, subdivide, triplet, quad)
 }

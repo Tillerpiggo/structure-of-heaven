@@ -275,13 +275,13 @@ function debouncedSave(fn: () => void, delay: number = 500) {
 }
 
 // Get the temporal length of a pattern (for timing calculations)
-// Uses temporalLength if available, otherwise falls back to length
+// Uses temporalLength if available, otherwise falls back to visualLength
 function getTemporalLength(pattern: Pattern | undefined): number {
   if (!pattern) return 0;
   if (isAtomPattern(pattern) && pattern.temporalLength !== undefined) {
     return pattern.temporalLength;
   }
-  return pattern.length;
+  return pattern.visualLength;
 }
 
 // Calculate pattern length as max of all track lengths (parallel tracks)

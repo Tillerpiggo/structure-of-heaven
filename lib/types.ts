@@ -30,7 +30,7 @@ export interface BasePattern {
   id: string;
   name: string;
   level: number;
-  length: number; // in abstract beats
+  visualLength: number; // Width for rendering (in visual units)
 }
 
 // Atom pattern - primitive with no dependencies

@@ -7,12 +7,13 @@ import { LevelsSidebar } from '@/components/LevelsSidebar';
 import { MainCanvas } from '@/components/MainCanvas';
 import { DetailPanel } from '@/components/DetailPanel';
 import { ArrangementTimeline } from '@/components/ArrangementTimeline';
+import { ProjectView } from '@/components/ProjectView';
 
 const MIN_ARRANGEMENT_HEIGHT = 128;
 const MAX_ARRANGEMENT_HEIGHT = 600;
 const DEFAULT_ARRANGEMENT_HEIGHT = 128;
 
-export default function Home() {
+function Editor() {
   const addLevel = usePatternStore((state) => state.addLevel);
   const levels = usePatternStore((state) => state.levels);
   const selectLevel = usePatternStore((state) => state.selectLevel);
@@ -100,4 +101,45 @@ export default function Home() {
       </div>
     </div>
   );
+}
+
+export default function Home() {
+  const view = usePatternStore((state) => state.view);
+  const initialize = usePatternStore((state) => state.initialize);
+  const [isInitialized, setIsInitialized] = useState(false);
+
+  // Initialize store from localStorage on mount
+  useEffect(() => {
+    initialize();
+    setIsInitialized(true);
+  }, [initialize]);
+
+  // Show loading state until initialized
+  if (!isInitialized) {
+    return (
+      <div
+        className="flex items-center justify-center h-screen"
+        style={{
+          background: 'radial-gradient(ellipse at top, rgba(40, 65, 110, 0.3) 0%, transparent 60%), linear-gradient(to bottom, #0f1520, #0a0d14)',
+        }}
+      >
+        <div className="text-center">
+          <div
+            className="w-12 h-12 rounded-xl mx-auto mb-4 animate-pulse"
+            style={{
+              background: 'linear-gradient(135deg, hsl(220, 80%, 50%), hsl(260, 70%, 55%))',
+            }}
+          />
+          <p style={{ color: 'rgba(140, 160, 200, 0.6)' }}>Loading...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Show either project view or editor based on current view
+  if (view === 'projects') {
+    return <ProjectView />;
+  }
+
+  return <Editor />;
 }

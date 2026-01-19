@@ -101,6 +101,27 @@ export interface TrackState {
   selected: boolean;
 }
 
+// Project - contains all data for a single project
+export interface Project {
+  id: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+  patterns: Record<string, Pattern>;
+  levels: Level[];
+  arrangement: ArrangementItem[];
+  tracks: TrackState[];
+  transport: TransportState;
+}
+
+// Project metadata for listing (without full data)
+export interface ProjectMeta {
+  id: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 // Helper type guards
 export function isAtomPattern(pattern: Pattern): pattern is AtomPattern {
   return pattern.type === 'atom';

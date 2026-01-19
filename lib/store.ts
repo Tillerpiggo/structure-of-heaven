@@ -11,10 +11,16 @@ import {
   SelectionState,
   CompiledEvent,
   TrackState,
+  Project,
+  ProjectMeta,
   isCompoundPattern,
   isSequencePattern,
   isAtomPattern,
 } from './types';
+
+// localStorage keys
+const STORAGE_KEY_PROJECTS = 'pattern-music-projects';
+const STORAGE_KEY_CURRENT = 'pattern-music-current-project';
 
 // Default primitive ID (Level 0)
 export const PRIMITIVE_HIT_ID = 'primitive-hit';
@@ -61,17 +67,91 @@ function createDefaultTracks(): TrackState[] {
   }));
 }
 
+// Create a new empty project
+function createNewProject(name: string): Project {
+  const now = Date.now();
+  return {
+    id: uuidv4(),
+    name,
+    createdAt: now,
+    updatedAt: now,
+    patterns: Object.fromEntries(defaultPrimitives.map(p => [p.id, p])),
+    levels: [primitivesLevel],
+    arrangement: [],
+    tracks: createDefaultTracks(),
+    transport: {
+      isPlaying: false,
+      bpm: 120,
+      currentBeat: 0,
+      loopEnabled: true,
+    },
+  };
+}
+
+// Load projects from localStorage
+function loadProjectsFromStorage(): Record<string, Project> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const data = localStorage.getItem(STORAGE_KEY_PROJECTS);
+    if (data) {
+      return JSON.parse(data);
+    }
+  } catch (e) {
+    console.error('Failed to load projects from storage:', e);
+  }
+  return {};
+}
+
+// Save projects to localStorage
+function saveProjectsToStorage(projects: Record<string, Project>) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(STORAGE_KEY_PROJECTS, JSON.stringify(projects));
+  } catch (e) {
+    console.error('Failed to save projects to storage:', e);
+  }
+}
+
+// Load current project ID from localStorage
+function loadCurrentProjectId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return localStorage.getItem(STORAGE_KEY_CURRENT);
+  } catch (e) {
+    return null;
+  }
+}
+
+// Save current project ID to localStorage
+function saveCurrentProjectId(id: string | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (id) {
+      localStorage.setItem(STORAGE_KEY_CURRENT, id);
+    } else {
+      localStorage.removeItem(STORAGE_KEY_CURRENT);
+    }
+  } catch (e) {
+    console.error('Failed to save current project ID:', e);
+  }
+}
+
+type ViewMode = 'projects' | 'editor';
+
 interface PatternStore {
-  // Data
+  // View state
+  view: ViewMode;
+
+  // Project management
+  projects: Record<string, Project>;
+  currentProjectId: string | null;
+
+  // Current project data (for convenience)
   patterns: Record<string, Pattern>;
   levels: Level[];
   arrangement: ArrangementItem[];
   tracks: TrackState[];
-
-  // Transport
   transport: TransportState;
-
-  // Selection
   selection: SelectionState;
 
   // Compiled cache (pattern id -> compiled events)
@@ -79,6 +159,22 @@ interface PatternStore {
 
   // Dependency graph (pattern id -> set of dependent pattern ids)
   dependencyGraph: Record<string, Set<string>>;
+
+  // Initialization
+  initialize: () => void;
+
+  // View actions
+  setView: (view: ViewMode) => void;
+
+  // Project actions
+  createProject: (name: string) => string;
+  openProject: (projectId: string) => void;
+  closeProject: () => void;
+  deleteProject: (projectId: string) => void;
+  renameProject: (projectId: string, name: string) => void;
+  duplicateProject: (projectId: string) => string;
+  getProjectList: () => ProjectMeta[];
+  saveCurrentProject: () => void;
 
   // Actions - Levels
   addLevel: () => void;
@@ -135,10 +231,22 @@ interface PatternStore {
   // Internal
   invalidateCache: (patternId: string) => void;
   rebuildDependencyGraph: () => void;
+  _syncToProject: () => void;
+}
+
+// Debounce helper for auto-save
+let saveTimeout: ReturnType<typeof setTimeout> | null = null;
+function debouncedSave(fn: () => void, delay: number = 500) {
+  if (saveTimeout) clearTimeout(saveTimeout);
+  saveTimeout = setTimeout(fn, delay);
 }
 
 export const usePatternStore = create<PatternStore>((set, get) => ({
   // Initial state
+  view: 'projects',
+  projects: {},
+  currentProjectId: null,
+
   patterns: Object.fromEntries(defaultPrimitives.map(p => [p.id, p])),
   levels: [primitivesLevel],
   arrangement: [],
@@ -159,6 +267,209 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
 
   compiledCache: {},
   dependencyGraph: {},
+
+  // Initialize from localStorage
+  initialize: () => {
+    const projects = loadProjectsFromStorage();
+    const currentId = loadCurrentProjectId();
+
+    // If there's a current project, load it
+    if (currentId && projects[currentId]) {
+      const project = projects[currentId];
+      set({
+        projects,
+        currentProjectId: currentId,
+        view: 'editor',
+        patterns: project.patterns,
+        levels: project.levels,
+        arrangement: project.arrangement,
+        tracks: project.tracks,
+        transport: { ...project.transport, isPlaying: false, currentBeat: 0 },
+      });
+    } else {
+      set({
+        projects,
+        currentProjectId: null,
+        view: 'projects',
+      });
+    }
+  },
+
+  // View actions
+  setView: (view) => {
+    set({ view });
+  },
+
+  // Project actions
+  createProject: (name) => {
+    const project = createNewProject(name);
+    const projects = { ...get().projects, [project.id]: project };
+
+    saveProjectsToStorage(projects);
+    saveCurrentProjectId(project.id);
+
+    set({
+      projects,
+      currentProjectId: project.id,
+      view: 'editor',
+      patterns: project.patterns,
+      levels: project.levels,
+      arrangement: project.arrangement,
+      tracks: project.tracks,
+      transport: project.transport,
+      selection: {
+        selectedLevelId: null,
+        selectedPatternId: null,
+        focusedArea: 'canvas',
+      },
+      compiledCache: {},
+      dependencyGraph: {},
+    });
+
+    return project.id;
+  },
+
+  openProject: (projectId) => {
+    const project = get().projects[projectId];
+    if (!project) return;
+
+    // Save current project first
+    get().saveCurrentProject();
+
+    saveCurrentProjectId(projectId);
+
+    set({
+      currentProjectId: projectId,
+      view: 'editor',
+      patterns: project.patterns,
+      levels: project.levels,
+      arrangement: project.arrangement,
+      tracks: project.tracks,
+      transport: { ...project.transport, isPlaying: false, currentBeat: 0 },
+      selection: {
+        selectedLevelId: null,
+        selectedPatternId: null,
+        focusedArea: 'canvas',
+      },
+      compiledCache: {},
+      dependencyGraph: {},
+    });
+  },
+
+  closeProject: () => {
+    get().saveCurrentProject();
+    saveCurrentProjectId(null);
+
+    set({
+      currentProjectId: null,
+      view: 'projects',
+      patterns: Object.fromEntries(defaultPrimitives.map(p => [p.id, p])),
+      levels: [primitivesLevel],
+      arrangement: [],
+      tracks: createDefaultTracks(),
+      transport: {
+        isPlaying: false,
+        bpm: 120,
+        currentBeat: 0,
+        loopEnabled: true,
+      },
+      selection: {
+        selectedLevelId: null,
+        selectedPatternId: null,
+        focusedArea: 'canvas',
+      },
+      compiledCache: {},
+      dependencyGraph: {},
+    });
+  },
+
+  deleteProject: (projectId) => {
+    const { projects, currentProjectId } = get();
+    const { [projectId]: _, ...remainingProjects } = projects;
+
+    saveProjectsToStorage(remainingProjects);
+
+    if (currentProjectId === projectId) {
+      saveCurrentProjectId(null);
+      set({
+        projects: remainingProjects,
+        currentProjectId: null,
+        view: 'projects',
+        patterns: Object.fromEntries(defaultPrimitives.map(p => [p.id, p])),
+        levels: [primitivesLevel],
+        arrangement: [],
+        tracks: createDefaultTracks(),
+      });
+    } else {
+      set({ projects: remainingProjects });
+    }
+  },
+
+  renameProject: (projectId, name) => {
+    const project = get().projects[projectId];
+    if (!project) return;
+
+    const updatedProject = { ...project, name, updatedAt: Date.now() };
+    const projects = { ...get().projects, [projectId]: updatedProject };
+
+    saveProjectsToStorage(projects);
+    set({ projects });
+  },
+
+  duplicateProject: (projectId) => {
+    const project = get().projects[projectId];
+    if (!project) return '';
+
+    const now = Date.now();
+    const newProject: Project = {
+      ...project,
+      id: uuidv4(),
+      name: `${project.name} (Copy)`,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const projects = { ...get().projects, [newProject.id]: newProject };
+    saveProjectsToStorage(projects);
+    set({ projects });
+
+    return newProject.id;
+  },
+
+  getProjectList: () => {
+    return Object.values(get().projects)
+      .map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, updatedAt: p.updatedAt }))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  },
+
+  saveCurrentProject: () => {
+    const { currentProjectId, projects, patterns, levels, arrangement, tracks, transport } = get();
+    if (!currentProjectId) return;
+
+    const project = projects[currentProjectId];
+    if (!project) return;
+
+    const updatedProject: Project = {
+      ...project,
+      patterns,
+      levels,
+      arrangement,
+      tracks,
+      transport: { ...transport, isPlaying: false, currentBeat: 0 },
+      updatedAt: Date.now(),
+    };
+
+    const updatedProjects = { ...projects, [currentProjectId]: updatedProject };
+    saveProjectsToStorage(updatedProjects);
+    set({ projects: updatedProjects });
+  },
+
+  // Sync current state to project (internal, called after state changes)
+  _syncToProject: () => {
+    debouncedSave(() => {
+      get().saveCurrentProject();
+    });
+  },
 
   // Level actions
   addLevel: () => {
@@ -187,6 +498,8 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
       patterns: { ...get().patterns, [containerId]: defaultContainer },
       selection: { ...get().selection, selectedLevelId: newLevel.id }
     });
+
+    get()._syncToProject();
   },
 
   selectLevel: (levelId: string) => {
@@ -220,6 +533,8 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
       patterns: { ...get().patterns, [id]: pattern },
     });
 
+    get()._syncToProject();
+
     return id;
   },
 
@@ -238,10 +553,10 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
       patterns: { ...get().patterns, [id]: pattern },
     });
 
+    get()._syncToProject();
+
     return id;
   },
-
-  // Note: createCompoundPattern removed - simplified model uses only sequences
 
   updatePattern: (patternId, updates) => {
     const pattern = get().patterns[patternId];
@@ -258,6 +573,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
 
     // Invalidate this pattern and all dependents
     get().invalidateCache(patternId);
+    get()._syncToProject();
   },
 
   deletePattern: (patternId) => {
@@ -285,6 +601,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     });
 
     get().rebuildDependencyGraph();
+    get()._syncToProject();
   },
 
   selectPattern: (patternId) => {
@@ -338,6 +655,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
 
     get().invalidateCache(sequenceId);
     get().rebuildDependencyGraph();
+    get()._syncToProject();
   },
 
   removeFromSequence: (sequenceId, index) => {
@@ -367,6 +685,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
 
     get().invalidateCache(sequenceId);
     get().rebuildDependencyGraph();
+    get()._syncToProject();
   },
 
   reorderSequence: (sequenceId, fromIndex, toIndex) => {
@@ -392,6 +711,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     });
 
     get().invalidateCache(sequenceId);
+    get()._syncToProject();
   },
 
   setSequenceChildren: (sequenceId, children) => {
@@ -417,6 +737,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     });
 
     get().invalidateCache(sequenceId);
+    get()._syncToProject();
   },
 
   toggleChildEnabled: (sequenceId, index) => {
@@ -442,6 +763,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     });
 
     get().invalidateCache(sequenceId);
+    get()._syncToProject();
   },
 
   // Arrangement actions
@@ -462,6 +784,8 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
       arrangement: [...get().arrangement, item],
     });
 
+    get()._syncToProject();
+
     return id;
   },
 
@@ -471,12 +795,16 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
         item.id === itemId ? { ...item, ...updates } : item
       ),
     });
+
+    get()._syncToProject();
   },
 
   removeFromArrangement: (itemId) => {
     set({
       arrangement: get().arrangement.filter(item => item.id !== itemId),
     });
+
+    get()._syncToProject();
   },
 
   // Transport actions
@@ -490,6 +818,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     set({
       transport: { ...get().transport, bpm: Math.max(20, Math.min(300, bpm)) },
     });
+    get()._syncToProject();
   },
 
   setCurrentBeat: (beat) => {
@@ -502,6 +831,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     set({
       transport: { ...get().transport, loopEnabled: !get().transport.loopEnabled },
     });
+    get()._syncToProject();
   },
 
   // Focus actions
@@ -519,6 +849,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     const newTracks = [...tracks];
     newTracks[trackIndex] = { ...newTracks[trackIndex], muted };
     set({ tracks: newTracks });
+    get()._syncToProject();
   },
 
   setTrackSolo: (trackIndex, solo) => {
@@ -528,6 +859,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     const newTracks = [...tracks];
     newTracks[trackIndex] = { ...newTracks[trackIndex], solo };
     set({ tracks: newTracks });
+    get()._syncToProject();
   },
 
   setTrackVolume: (trackIndex, volume) => {
@@ -537,6 +869,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
     const newTracks = [...tracks];
     newTracks[trackIndex] = { ...newTracks[trackIndex], volume: Math.max(0, Math.min(1, volume)) };
     set({ tracks: newTracks });
+    get()._syncToProject();
   },
 
   setTrackSelected: (trackIndex) => {
@@ -565,6 +898,7 @@ export const usePatternStore = create<PatternStore>((set, get) => ({
       });
     }
     set({ tracks: newTracks });
+    get()._syncToProject();
   },
 
   getEffectiveTrackStates: () => {

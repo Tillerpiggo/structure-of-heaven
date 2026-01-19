@@ -3,7 +3,7 @@
 import { usePatternStore } from '@/lib/store';
 import { useCallback, useEffect, useState, useMemo, useRef } from 'react';
 import { audioEngine } from '@/lib/audioEngine';
-import { Play, Pause, Square, RefreshCw } from 'lucide-react';
+import { Play, Pause, Square, RefreshCw, ChevronLeft } from 'lucide-react';
 import { getLevelColors } from '@/lib/levelColors';
 
 export function TopBar() {
@@ -18,10 +18,55 @@ export function TopBar() {
   const compilePattern = usePatternStore((state) => state.compilePattern);
   const compileArrangement = usePatternStore((state) => state.compileArrangement);
   const arrangement = usePatternStore((state) => state.arrangement);
+  const projects = usePatternStore((state) => state.projects);
+  const currentProjectId = usePatternStore((state) => state.currentProjectId);
+  const closeProject = usePatternStore((state) => state.closeProject);
+  const renameProject = usePatternStore((state) => state.renameProject);
+
+  const currentProject = currentProjectId ? projects[currentProjectId] : null;
 
   const [audioInitialized, setAudioInitialized] = useState(false);
   const [playingMode, setPlayingMode] = useState<'pattern' | 'arrangement' | null>(null);
   const playingPatternId = useRef<string | null>(null);
+  const [isEditingName, setIsEditingName] = useState(false);
+  const [editName, setEditName] = useState('');
+  const nameInputRef = useRef<HTMLInputElement>(null);
+
+  // Handle project name editing
+  const handleStartEditName = useCallback(() => {
+    if (currentProject) {
+      setEditName(currentProject.name);
+      setIsEditingName(true);
+      setTimeout(() => {
+        nameInputRef.current?.focus();
+        nameInputRef.current?.select();
+      }, 0);
+    }
+  }, [currentProject]);
+
+  const handleSaveName = useCallback(() => {
+    if (currentProjectId && editName.trim()) {
+      renameProject(currentProjectId, editName.trim());
+    }
+    setIsEditingName(false);
+  }, [currentProjectId, editName, renameProject]);
+
+  const handleNameKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') {
+      handleSaveName();
+    } else if (e.key === 'Escape') {
+      setIsEditingName(false);
+    }
+  }, [handleSaveName]);
+
+  const handleCloseProject = useCallback(() => {
+    // Stop playback before closing
+    if (transport.isPlaying) {
+      audioEngine.stop();
+      setPlaying(false);
+    }
+    closeProject();
+  }, [transport.isPlaying, setPlaying, closeProject]);
 
   // Get current level's colors for theming
   const selectedLevel = levels.find((l) => l.id === selection.selectedLevelId);
@@ -165,19 +210,51 @@ export function TopBar() {
         borderBottom: '1px solid rgba(100, 140, 200, 0.15)',
       }}
     >
-      {/* Logo */}
+      {/* Logo and Project Name */}
       <div className="flex items-center gap-3">
-        <div
-          className="text-lg font-bold"
-          style={{
-            background: 'linear-gradient(135deg, hsl(220, 80%, 70%), hsl(260, 70%, 75%))',
-            WebkitBackgroundClip: 'text',
-            WebkitTextFillColor: 'transparent',
-            backgroundClip: 'text',
-          }}
+        {/* Back to Projects button */}
+        <button
+          onClick={handleCloseProject}
+          className="flex items-center gap-1 px-2 py-1 rounded-lg transition-all duration-200 hover:bg-white/5"
+          style={{ color: 'rgba(140, 160, 200, 0.7)' }}
+          title="Back to Projects"
         >
-          Pattern Music
-        </div>
+          <ChevronLeft className="w-4 h-4" />
+          <span className="text-sm">Projects</span>
+        </button>
+
+        <div
+          className="w-px h-6"
+          style={{ background: 'rgba(100, 140, 200, 0.2)' }}
+        />
+
+        {/* Project Name */}
+        {isEditingName ? (
+          <input
+            ref={nameInputRef}
+            type="text"
+            value={editName}
+            onChange={(e) => setEditName(e.target.value)}
+            onBlur={handleSaveName}
+            onKeyDown={handleNameKeyDown}
+            className="bg-transparent border-b text-white font-medium outline-none px-1 py-0.5"
+            style={{ borderColor: 'rgba(100, 140, 200, 0.5)' }}
+          />
+        ) : (
+          <button
+            onClick={handleStartEditName}
+            className="text-lg font-bold hover:opacity-80 transition-opacity cursor-text"
+            style={{
+              background: 'linear-gradient(135deg, hsl(220, 80%, 70%), hsl(260, 70%, 75%))',
+              WebkitBackgroundClip: 'text',
+              WebkitTextFillColor: 'transparent',
+              backgroundClip: 'text',
+            }}
+            title="Click to rename project"
+          >
+            {currentProject?.name || 'Pattern Music'}
+          </button>
+        )}
       </div>
 
       {/* Transport Controls */}

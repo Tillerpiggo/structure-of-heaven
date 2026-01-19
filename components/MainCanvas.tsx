@@ -143,6 +143,8 @@ function Container({ sequence, isFirst }: ContainerProps) {
   const updatePattern = usePatternStore((state) => state.updatePattern);
   const removeFromSequence = usePatternStore((state) => state.removeFromSequence);
   const removeFromSequenceAtTrack = usePatternStore((state) => state.removeFromSequenceAtTrack);
+  const removeGroupFromSequenceAtTrack = usePatternStore((state) => state.removeGroupFromSequenceAtTrack);
+  const getGroupIndicesAtTrack = usePatternStore((state) => state.getGroupIndicesAtTrack);
   const setSequenceChildren = usePatternStore((state) => state.setSequenceChildren);
   const setSequenceTrackChildren = usePatternStore((state) => state.setSequenceTrackChildren);
   const toggleChildEnabled = usePatternStore((state) => state.toggleChildEnabled);
@@ -196,18 +198,18 @@ function Container({ sequence, isFirst }: ContainerProps) {
     setPlaying(true);
   }, [audioInitialized, transport.bpm, sequence.id, sequence.length, compilePattern, setPlaying, setCurrentBeat, selectPattern, isThisPlaying]);
 
-  // Handle keyboard delete
+  // Handle keyboard delete - removes entire group (4-pack)
   useEffect(() => {
     const handleKeyDown = (e: globalThis.KeyboardEvent) => {
       if (selectedItem !== null && (e.key === 'Delete' || e.key === 'Backspace')) {
         e.preventDefault();
-        removeFromSequenceAtTrack(sequence.id, selectedItem.track, selectedItem.index);
+        removeGroupFromSequenceAtTrack(sequence.id, selectedItem.track, selectedItem.index);
         setSelectedItem(null);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedItem, sequence.id, removeFromSequenceAtTrack]);
+  }, [selectedItem, sequence.id, removeGroupFromSequenceAtTrack]);
 
   const handleRename = (name: string) => {
     updatePattern(sequence.id, { name });
@@ -230,7 +232,7 @@ function Container({ sequence, isFirst }: ContainerProps) {
 
   const handleDeleteItem = () => {
     if (contextMenu) {
-      removeFromSequenceAtTrack(sequence.id, contextMenu.track, contextMenu.index);
+      removeGroupFromSequenceAtTrack(sequence.id, contextMenu.track, contextMenu.index);
       setContextMenu(null);
       setSelectedItem(null);
     }
@@ -486,7 +488,10 @@ function Container({ sequence, isFirst }: ContainerProps) {
                       const pattern = patterns[item.childId];
                       if (!pattern) return null;
                       const childEnabled = trackChildren[index]?.enabled ?? false;
-                      const isItemSelected = selectedItem?.track === trackIndex && selectedItem?.index === index;
+
+                      // Check if this item is part of the selected group
+                      const isInSelectedGroup = selectedItem?.track === trackIndex &&
+                        getGroupIndicesAtTrack(sequence.id, trackIndex, selectedItem.index).includes(index);
 
                       return (
                         <div
@@ -497,7 +502,7 @@ function Container({ sequence, isFirst }: ContainerProps) {
                           onContextMenu={(e) => handleContextMenu(e, trackIndex, index)}
                           className={`cursor-grab active:cursor-grabbing rounded-sm flex ${isDragging ? 'opacity-90 shadow-lg' : ''}`}
                           style={{
-                            outline: isItemSelected ? `2px solid ${colors.primary}` : 'none',
+                            outline: isInSelectedGroup ? `2px solid ${colors.primary}` : 'none',
                             outlineOffset: '1px',
                           }}
                         >

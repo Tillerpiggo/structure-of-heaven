@@ -20,6 +20,7 @@ export interface SequenceChild {
   patternId: string;
   enabled: boolean;
   track: number;  // Track index within pattern (0-based)
+  groupId?: string;  // Optional group ID for 4-packs (cells added together)
 }
 
 // Base pattern interface
@@ -36,6 +37,7 @@ export interface AtomPattern extends BasePattern {
   atomType: AtomType;
   atomData: AtomData;
   position: number; // relative position within pattern (0-1)
+  temporalLength?: number; // Override length for timing (visual uses length, audio uses temporalLength)
 }
 
 // Sequence pattern - ordered list of pattern references (sequential composition)

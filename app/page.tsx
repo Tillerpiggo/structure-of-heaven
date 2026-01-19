@@ -72,8 +72,11 @@ export default function Home() {
       {/* Top Bar */}
       <TopBar />
 
-      {/* Main Content - takes full space, arrangement overlays from bottom */}
-      <div className="flex flex-1 overflow-hidden">
+      {/* Main Content - takes full space minus arrangement height */}
+      <div
+        className="flex flex-1 overflow-hidden"
+        style={{ paddingBottom: arrangementHeight }}
+      >
         {/* Levels Sidebar */}
         <LevelsSidebar />
 

@@ -593,7 +593,7 @@ export function ArrangementTimeline({ height, onDragHandleMouseDown, isDragging 
                 return (
                   <div
                     key={item.id}
-                    className="absolute cursor-move rounded transition-all duration-150"
+                    className={`absolute cursor-move rounded ${isDraggingItem && selectedItemId === item.id ? '' : 'transition-shadow duration-150'}`}
                     style={{
                       left,
                       top,

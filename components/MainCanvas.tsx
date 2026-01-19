@@ -411,11 +411,11 @@ function Container({ sequence, isFirst }: ContainerProps) {
                   setSelectedItemIndex(index);
                 }}
                 onContextMenu={(e) => handleContextMenu(e, index)}
-                className={`cursor-grab active:cursor-grabbing ${
-                  selectedItemIndex === index
-                    ? 'ring-2 ring-white/60 ring-offset-2 ring-offset-transparent rounded-md'
-                    : ''
-                } ${isDragging ? 'opacity-90 shadow-lg' : ''}`}
+                className={`cursor-grab active:cursor-grabbing rounded-sm ${isDragging ? 'opacity-90 shadow-lg' : ''}`}
+                style={{
+                  outline: selectedItemIndex === index ? `2px solid ${colors.primary}` : 'none',
+                  outlineOffset: '1px',
+                }}
               >
                 <PatternBlock
                   pattern={pattern}

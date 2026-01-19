@@ -289,9 +289,6 @@ export function ArrangementTimeline({ height, onDragHandleMouseDown, isDragging 
       >
         <div className="flex items-center gap-3">
           <h3 className="text-sm font-medium" style={{ color: 'rgba(200, 215, 240, 0.9)' }}>Arrangement</h3>
-          <span className="text-xs" style={{ color: 'rgba(140, 160, 200, 0.5)' }}>
-            {arrangement.length} item{arrangement.length !== 1 ? 's' : ''} · {trackCount} track{trackCount !== 1 ? 's' : ''}
-          </span>
           <button
             onClick={handleAddTrack}
             className="px-2 py-0.5 text-xs rounded transition-all duration-200"

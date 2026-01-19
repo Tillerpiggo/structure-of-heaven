@@ -1,7 +1,7 @@
 'use client';
 
 import { usePatternStore } from '@/lib/store';
-import { useCallback, useEffect, useState, useMemo } from 'react';
+import { useCallback, useEffect, useState, useMemo, useRef } from 'react';
 import { audioEngine } from '@/lib/audioEngine';
 import { Play, Pause, Square, RefreshCw } from 'lucide-react';
 import { getLevelColors } from '@/lib/levelColors';
@@ -20,6 +20,8 @@ export function TopBar() {
   const arrangement = usePatternStore((state) => state.arrangement);
 
   const [audioInitialized, setAudioInitialized] = useState(false);
+  const [playingMode, setPlayingMode] = useState<'pattern' | 'arrangement' | null>(null);
+  const playingPatternId = useRef<string | null>(null);
 
   // Get current level's colors for theming
   const selectedLevel = levels.find((l) => l.id === selection.selectedLevelId);
@@ -45,6 +47,29 @@ export function TopBar() {
     }
   }, [transport.bpm, audioInitialized]);
 
+  // Re-schedule events when patterns or arrangement change during playback
+  useEffect(() => {
+    if (!transport.isPlaying || !audioInitialized || playingMode === null) return;
+
+    let events;
+    let loopLength = 4;
+
+    if (playingMode === 'arrangement' && arrangement.length > 0) {
+      events = compileArrangement();
+      const maxEnd = Math.max(...arrangement.map(a => a.startBeat + a.duration));
+      loopLength = maxEnd;
+    } else if (playingMode === 'pattern' && playingPatternId.current) {
+      events = compilePattern(playingPatternId.current);
+      const pattern = patterns[playingPatternId.current];
+      loopLength = pattern?.length || 4;
+    } else {
+      return;
+    }
+
+    // Re-schedule without stopping playback
+    audioEngine.scheduleEvents(events, loopLength, transport.loopEnabled);
+  }, [patterns, arrangement, transport.isPlaying, transport.loopEnabled, audioInitialized, playingMode, compilePattern, compileArrangement]);
+
   const handlePlay = useCallback(async () => {
     await initAudio();
 
@@ -64,16 +89,22 @@ export function TopBar() {
       events = compileArrangement();
       const maxEnd = Math.max(...arrangement.map(a => a.startBeat + a.duration));
       loopLength = maxEnd;
+      setPlayingMode('arrangement');
+      playingPatternId.current = null;
     } else if (selection.selectedPatternId) {
       // Play selected pattern
       events = compilePattern(selection.selectedPatternId);
       const pattern = patterns[selection.selectedPatternId];
       loopLength = pattern?.length || 4;
+      setPlayingMode('pattern');
+      playingPatternId.current = selection.selectedPatternId;
     } else if (arrangement.length > 0) {
       // No pattern selected - play arrangement
       events = compileArrangement();
       const maxEnd = Math.max(...arrangement.map(a => a.startBeat + a.duration));
       loopLength = maxEnd;
+      setPlayingMode('arrangement');
+      playingPatternId.current = null;
     } else {
       // Nothing to play
       return;
@@ -97,6 +128,8 @@ export function TopBar() {
   const handleStop = useCallback(() => {
     audioEngine.stop();
     setPlaying(false);
+    setPlayingMode(null);
+    playingPatternId.current = null;
   }, [setPlaying]);
 
   const handleBpmChange = useCallback(
